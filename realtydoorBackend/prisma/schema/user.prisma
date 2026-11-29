@@ -145,6 +145,9 @@ model User {
 
   // Suspension (admin-managed)
   isSuspended   Boolean   @default(false)
+  // Staff only (28 Nov 2026): the mobile number MCube rings when this person presses Call. Must be listed under Agents at MCube.
+  // Kept apart from `phone`, which is the sign-in number and must not change for calling.
+  callPhone     String?
   suspendedAt   DateTime?
   suspendReason String?
 

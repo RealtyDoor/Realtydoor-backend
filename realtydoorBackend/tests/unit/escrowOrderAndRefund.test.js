@@ -7,7 +7,7 @@ jest.mock('../../src/lib/prisma', () => ({
 }));
 jest.mock('../../src/lib/razorpay', () => ({
   razorpay: { payments: { fetch: jest.fn() }, orders: { fetch: jest.fn(), fetchPayments: jest.fn() } },
-  createEscrowOrder: jest.fn(), refundPayment: jest.fn(),
+  createEscrowOrder: jest.fn(), refundPayment: jest.fn(), findRecentRefund: jest.fn(),
   createPayoutContact: jest.fn(), createPayoutFundAccount: jest.fn(), createPayout: jest.fn(), validateFundAccountOrWarn: jest.fn(),
 }));
 jest.mock('../../src/lib/auditLog', () => ({ createAuditLog: jest.fn().mockResolvedValue() }));
@@ -322,7 +322,8 @@ describe('refund', () => {
     expect(prisma.escrowTransaction.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', status: 'HELD' }, data: expect.objectContaining({ status: 'REFUNDED' }) });
     expect(rz.refundPayment).toHaveBeenCalledTimes(1);
     expect(rz.refundPayment).toHaveBeenCalledWith('pay_1', 5_000_000);
-    expect(out.refundIds).toEqual({ push: 'rfnd_1' });
+    expect(prisma.escrowTransaction.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', NOT: { refundIds: { has: 'rfnd_1' } } }, data: { refundIds: { push: 'rfnd_1' } } });
+    expect(out.razorpayRefundId).toBe('rfnd_1');
     expect(ledger.onRefund).toHaveBeenCalledTimes(1);
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ESCROW_REFUNDED', targetId: 'e1' }));
   });
@@ -338,7 +339,7 @@ describe('refund', () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(held());
     rz.refundPayment.mockRejectedValue({ statusCode: 400, error: { description: 'insufficient balance' } });
     await expect(svc.refund('e1', 'a1', 'ip')).rejects.toMatchObject({ statusCode: 502 });
-    expect(prisma.escrowTransaction.update).toHaveBeenCalledWith({ where: { id: 'e1' }, data: { status: 'HELD', refundedAt: null } });
+    expect(prisma.escrowTransaction.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', status: 'REFUNDED', refundIds: { isEmpty: true } }, data: { status: 'HELD', refundedAt: null } });
     expect(ledger.onRefund).not.toHaveBeenCalled();
   });
 
@@ -364,7 +365,7 @@ describe('refund', () => {
     expect(err.message).not.toMatch(/razorpay|balance|top up/i);
     expect(err.message).toMatch(/token is safe/i);
     expect(JSON.stringify(err.data)).not.toMatch(/balance/i);
-    expect(prisma.escrowTransaction.update).toHaveBeenCalledWith({ where: { id: 'e1' }, data: { status: 'HELD', refundedAt: null } });
+    expect(prisma.escrowTransaction.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', status: 'REFUNDED', refundIds: { isEmpty: true } }, data: { status: 'HELD', refundedAt: null } });
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ adminId: 'b1', actorRole: 'USER', action: 'ESCROW_REFUND_FAILED', after: expect.objectContaining({ code: 'RAZORPAY_BALANCE_LOW' }) }));
     expect(notifyAdmins).toHaveBeenCalledTimes(1);
     expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({
@@ -380,13 +381,36 @@ describe('refund', () => {
     expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/refund failed.*balance too low/i), message: expect.stringMatching(/automatic refund/i) }));
   });
 
-  test('a buyer cancel that fails for another reason also gets the plain message; admins get Razorpay\'s words', async () => {
+  test('NO ANSWER (5xx, timeout): the escrow is NOT put back to HELD, so it cannot also be released; admins are told to check (audit run-2)', async () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(held());
     rz.refundPayment.mockRejectedValue({ statusCode: 500, error: { description: 'Gateway down' } });
+    rz.findRecentRefund.mockResolvedValue(null);
     const err = await svc.refund('e1', 'b1', null, { reason: 'BUYER_CANCEL', actorType: 'BUYER' }).catch((e) => e);
-    expect(err).toMatchObject({ statusCode: 502, data: { code: 'REFUND_NOT_SENT' } });
+    expect(err).toMatchObject({ statusCode: 502, data: { code: 'REFUND_UNCONFIRMED' } });
     expect(err.message).not.toMatch(/gateway down|razorpay/i);
-    expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'Refund failed', message: expect.stringContaining('Gateway down') }));
+    expect(prisma.escrowTransaction.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'HELD' }) }));
+    expect(prisma.escrowTransaction.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'HELD' }) }));
+    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'ESCROW_REFUND_UNCONFIRMED', targetId: 'e1' }));
+    expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'Refund not confirmed by Razorpay', message: expect.stringMatching(/cannot be released/i) }));
+    expect(ledger.onRefund).not.toHaveBeenCalled();
+  });
+
+  test('a network error with no status code is also an unknown outcome, never a rollback', async () => {
+    prisma.escrowTransaction.findUnique.mockResolvedValue(held());
+    rz.refundPayment.mockRejectedValue(new Error('ETIMEDOUT'));
+    rz.findRecentRefund.mockRejectedValue(new Error('still down'));
+    await expect(svc.refund('e1', 'a1', 'ip')).rejects.toMatchObject({ statusCode: 502, data: { code: 'REFUND_UNCONFIRMED' } });
+    expect(prisma.escrowTransaction.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'HELD' }) }));
+  });
+
+  test('NO ANSWER but Razorpay lists the refund: it is recorded as a normal refund', async () => {
+    prisma.escrowTransaction.findUnique.mockResolvedValue(held());
+    rz.refundPayment.mockRejectedValue(new Error('ETIMEDOUT'));
+    rz.findRecentRefund.mockResolvedValue({ id: 'rfnd_lost', amount: 5_000_000 });
+    const out = await svc.refund('e1', 'a1', 'ip');
+    expect(rz.findRecentRefund).toHaveBeenCalledWith('pay_1', 5_000_000, expect.any(Number), []);
+    expect(out.razorpayRefundId).toBe('rfnd_lost');
+    expect(ledger.onRefund).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ refundId: 'rfnd_lost' }));
   });
 
   test('the audit trail or the notice being down never hides the refund error or the rollback', async () => {
@@ -395,7 +419,7 @@ describe('refund', () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(held());
     rz.refundPayment.mockRejectedValue({ statusCode: 400, error: { description: 'invalid request sent' } });
     await expect(svc.refund('e1', null, null, { actorType: 'SYSTEM' })).rejects.toMatchObject({ data: { code: 'RAZORPAY_BALANCE_LOW' } });
-    expect(prisma.escrowTransaction.update).toHaveBeenCalledWith({ where: { id: 'e1' }, data: { status: 'HELD', refundedAt: null } });
+    expect(prisma.escrowTransaction.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', status: 'REFUNDED', refundIds: { isEmpty: true } }, data: { status: 'HELD', refundedAt: null } });
   });
 
   test('a buyer cancel after the free window keeps the cancellation charge', async () => {

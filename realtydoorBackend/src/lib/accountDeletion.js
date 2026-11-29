@@ -119,4 +119,68 @@ async function assertLeadNotPaused(buyerId) {
   }
 }
 
-module.exports = { hasMoneyInFlight, getMoneyInFlightReasons, anonymizeUser, revokeAllSessions, assertLeadNotPaused };
+// ─── Document vault erasure (security audit run-2, 28 Nov 2026) ───────────────
+// The deletion screen promises that uploaded documents are removed after the 30 days. anonymizeUser only changes the User row, so
+// every UserDocument (PAN, Aadhaar, passport, bank statements) and its private file stayed, and KYC staff could still open them.
+// Documents a loan application points to are kept: the loan is a retained business record and its document snapshot names them.
+
+/** The storage key of a file on our own bucket, or null for any other link. */
+function bucketKeyOf(url, env = process.env) {
+  if (typeof url !== 'string') return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' || u.host !== `${env.AWS_S3_BUCKET}.s3.${env.AWS_REGION}.amazonaws.com`) return null;
+  let key;
+  try { key = decodeURIComponent(u.pathname.slice(1)); } catch { return null; }
+  return key && !key.split('/').includes('..') ? key : null;
+}
+
+/** The key of a file in the buyer-document folder (documents/), or null. */
+function vaultKeyOf(url) {
+  const key = bucketKeyOf(url);
+  return key && key.startsWith('documents/') ? key : null;
+}
+
+/** Ids of this user's documents that any of their loan applications points to (kept with the loan record). */
+async function loanDocumentIds(userId, db = prisma) {
+  const loans = await db.loanApplication.findMany({ where: { userId }, select: { submittedDocIds: true, documentSnapshot: true } });
+  const ids = new Set();
+  for (const l of loans) {
+    for (const id of l.submittedDocIds || []) ids.add(String(id));
+    for (const d of l.documentSnapshot || []) if (d && d.documentId) ids.add(String(d.documentId));
+  }
+  return ids;
+}
+
+/**
+ * Deletes the user's uploaded documents that no loan record needs: the stored file first, then the row. A file that cannot be
+ * deleted keeps its row, and the function throws at the end, so the caller retries (the deletion job runs again the next day).
+ */
+async function eraseDocumentVault(userId, { db = prisma, removeFile } = {}) {
+  const remove = removeFile || require('./fileUpload').deleteFile;
+  const [docs, keep] = await Promise.all([
+    db.userDocument.findMany({ where: { userId }, select: { id: true, fileUrl: true } }),
+    loanDocumentIds(userId, db),
+  ]);
+  let removed = 0; let kept = 0; let failed = 0;
+  for (const d of docs) {
+    if (keep.has(String(d.id))) { kept += 1; continue; }
+    // Only the buyer-document folder is ever deleted from here (uploads go to documents/), whatever the stored link says.
+    const key = vaultKeyOf(d.fileUrl);
+    try {
+      // A stored link we cannot map to a documents/ key (an older bucket name, a path-style link) is not treated as gone: the row
+      // is kept and the run fails, so a person deletes that file by hand instead of the job reporting it erased (fix review).
+      if (d.fileUrl && !key) throw new Error('stored link is not a documents/ file on the current bucket; delete it by hand');
+      if (key) await remove(key);
+      await db.userDocument.delete({ where: { id: d.id } });
+      removed += 1;
+    } catch (err) {
+      failed += 1;
+      logger.error('[accountDeletion] could not erase a document', { userId, documentId: d.id, error: err.message });
+    }
+  }
+  if (failed > 0) throw new Error(`${failed} document(s) could not be erased for user ${userId}; will retry`);
+  return { removed, kept };
+}
+
+module.exports = { hasMoneyInFlight, getMoneyInFlightReasons, anonymizeUser, revokeAllSessions, assertLeadNotPaused, eraseDocumentVault, bucketKeyOf, vaultKeyOf, loanDocumentIds };

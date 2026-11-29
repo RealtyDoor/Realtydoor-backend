@@ -259,7 +259,8 @@ async function evaluateBuyerOwnership(phone, partnerId, { excludeLeadId, before 
       },
       select: {
         id: true, addedByPartnerId: true, registrationLapsedAt: true, holdExtensionApproved: true, holdExtensionDays: true, createdAt: true, assignedAt: true, siteVisitScheduledAt: true,
-        otpGeneratedAt: true, otpVerifiedAt: true, visitOutcomeAt: true, closedAt: true,
+        // visitNoShowConfirmedAt: a confirmed no-show must not count as activity here either (security audit run-2).
+        otpGeneratedAt: true, otpVerifiedAt: true, visitOutcomeAt: true, closedAt: true, visitNoShowConfirmedAt: true,
         escrowTransactions: { select: { createdAt: true, heldAt: true, releasedAt: true } },
       },
     }),

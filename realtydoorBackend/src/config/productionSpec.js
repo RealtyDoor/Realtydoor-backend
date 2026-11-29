@@ -16,7 +16,7 @@
 
 const GROUPS = [
   ['core', 'Core'], ['db', 'Database and cache'], ['auth', 'Sign-in (Clerk) and secrets'], ['pay', 'Payments (Razorpay)'],
-  ['wa', 'WhatsApp (WATI)'], ['mail', 'Email'], ['aws', 'File storage (AWS S3)'], ['net', 'Network, limits and timeouts'],
+  ['wa', 'WhatsApp (WATI)'], ['calls', 'Phone calls (MCube)'], ['mail', 'Email'], ['aws', 'File storage (AWS S3)'], ['net', 'Network, limits and timeouts'],
   ['ops', 'Operations and logging'], ['kyc', 'KYC checks'], ['dev', 'Development only'], ['web', 'Website (Next.js)'],
 ];
 
@@ -61,6 +61,12 @@ const SPEC = [
   e('WATI_API_ENDPOINT', 'wa', 'WATI API address for your tenant.', { boot: 'required', example: 'https://live-mt-server.wati.io/YOUR_TENANT' }),
   e('WATI_ACCESS_TOKEN', 'wa', 'WATI access token.', { boot: 'required', secret: true, example: '' }),
   e('WATI_WEBHOOK_TOKEN', 'wa', 'The WATI webhook URL carries ?token=<this value>. Required in production: without it the webhook accepts forged requests.', { boot: 'required', bootOnly: 'production', secret: true, example: '' }),
+  // ── Phone calls (MCube) ────────────────────────────────────────────────
+  e('MCUBE_API_TOKEN', 'calls', 'MCube account token for starting calls from a lead (the HTTP_AUTHORIZATION value). Without it the Call button says calling is not switched on.', { secret: true, example: '' }),
+  e('MCUBE_API_URL', 'calls', 'MCube outbound call address. Leave unset to use the standard one.', { example: 'https://api.mcube.com/Restmcube-api/outbound-calls' }),
+  e('MCUBE_DID', 'calls', 'Our numbers on MCube whose calls are recorded, comma separated (10 digits each): the inbound company number and the line Click-to-Call goes out on. Calls on any other number of the MCube account are ignored.', { default: '9844412345,8062739817', example: '9844412345,8062739817' }),
+  e('MCUBE_CALL_LIST_URL', 'calls', 'MCube call list address used by the catch-up job. Leave unset to use the standard one.', { example: 'https://config.mcube.com/Restmcube-api/callsdatabydate' }),
+  e('MCUBE_WEBHOOK_TOKEN', 'calls', 'The MCube call-report webhook URL (https://api.realtydoor.com/api/webhooks/mcube) carries ?token=<this value>. Required in production once calling is on: without it the webhook accepts forged reports.', { secret: true, example: '' }),
   e('WATI_LIVE_TEMPLATES', 'wa', 'Templates allowed to send (comma separated; they must be approved by Meta).', { example: '' }),
   e('WATI_ALLOWED_NUMBERS', 'wa', 'Test runs only: the only numbers a message may reach. Ignored in production, so every automated message there reaches its real recipient.', { boot: 'discouraged', example: '' }),
   e('WATI_TEMPLATE_EDITING', 'wa', 'Turns on the template editing screens (development tool).', { boot: 'discouraged', example: '' }),

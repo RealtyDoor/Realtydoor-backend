@@ -1,5 +1,6 @@
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
+const { LIVE_PARTNER, listingOwnerBlocker } = require('../../lib/partnerStanding');
 
 const BASE_PROJECT_FIELDS = [
   'title', 'description', 'address', 'locality', 'city', 'state', 'pincode',
@@ -97,8 +98,16 @@ const PRIVATE_PROJECT_FIELDS = [
 ];
 const pickPublicProject = (p) => Object.fromEntries(PUBLIC_PROJECT_FIELDS.filter((k) => k in p).map((k) => [k, p[k]]));
 
+// Security audit run-2 (28 Nov 2026), project.service:public-project-missing-owner-standing. A project is public only while its
+// builder is in good standing, the same rule as properties (partnerStanding.js). Standing was checked once, at approval, and
+// nothing unpublishes a project when the builder is later suspended, deletes the account or loses verified KYC, so both public
+// reads check it every time. LIVE_PARTNER is written for Property's `partner` relation; on Project the relation is `builder`.
+const LIVE_BUILDER = { builder: LIVE_PARTNER.partner };
+// Selected only to apply the rule; never returned in the public builder card.
+const BUILDER_STANDING_SELECT = { role: true, kycStatus: true, isSuspended: true, deletedAt: true };
+
 async function searchProjects(query, skip, limit) {
-  const where = { publishStatus: 'APPROVED' };
+  const where = { publishStatus: 'APPROVED', ...LIVE_BUILDER };
   if (query.city) where.city = { equals: query.city, mode: 'insensitive' };
 
   const [projects, total] = await Promise.all([
@@ -119,11 +128,13 @@ async function getProjectBySlug(slug) {
     where: { slug },
     include: {
       units: { where: { status: 'AVAILABLE' }, orderBy: { unitNumber: 'asc' } },
-      builder: { select: { id: true, name: true, companyName: true } },
+      builder: { select: { id: true, name: true, companyName: true, ...BUILDER_STANDING_SELECT } },
     },
   });
-  if (!project || project.publishStatus !== 'APPROVED') throw new ApiError(404, 'Project not found');
-  return { ...pickPublicProject(project), units: project.units, builder: project.builder, commercials: commercialsSummary(project.units) };
+  // Same 404 as an unknown slug, so the reply does not say the builder was suspended or deleted.
+  if (!project || project.publishStatus !== 'APPROVED' || listingOwnerBlocker(project.builder)) throw new ApiError(404, 'Project not found');
+  const { id, name, companyName } = project.builder;
+  return { ...pickPublicProject(project), units: project.units, builder: { id, name, companyName }, commercials: commercialsSummary(project.units) };
 }
 
 // Partner edit. A project that is live stays live while edited — the same

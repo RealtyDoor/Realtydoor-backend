@@ -1,6 +1,12 @@
 const { z } = require('zod');
 const { tidyLocality } = require('../../lib/localityName');
 const { paginationSchema } = require('../../utils/validators');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. These links are typed
+// in, not uploaded, and every answer signs private file links, so a private link pasted here (floor plan and tour links are even
+// public listing fields) became a fresh signed link. The refine sits on the inner string so updatePropertySchema's unwrap() keeps it.
+const typedLink = (schema) => schema.refine((v) => !isPrivateFileLink(v), { message: PRIVATE_LINK_MESSAGE });
 
 // T25 — a listing without a price cannot be approved or shown. SALE needs
 // `price`, RENT/LEASE need `monthlyRent`. Checked on create only (the update
@@ -48,7 +54,7 @@ const createPropertySchema = z.object({
   // mapLinkLatitude/Longitude on write (lib/mapLink.js, no geocoding service
   // involved); partnerPin* is the pin they dropped, kept separate so admin
   // can cross-check the two rather than one overwriting the other.
-  mapLink: z.string().max(2000).optional(),
+  mapLink: typedLink(z.string().max(2000)).optional(),
   partnerPinLatitude: z.number().min(-90).max(90).optional(),
   partnerPinLongitude: z.number().min(-180).max(180).optional(),
   reraNumber: z.string().optional(),
@@ -61,7 +67,7 @@ const createPropertySchema = z.object({
   isMortgaged: z.boolean().optional(),
   mortgageLender: z.string().max(200).optional(),
   loanNocStatus: z.enum(['NOT_REQUIRED', 'PENDING', 'RECEIVED', 'REJECTED']).optional(),
-  loanNocUrl: z.string().url().optional(),
+  loanNocUrl: typedLink(z.string().url()).optional(),
   // R19 — turns on the CO_OWNER_CONSENT checklist item (checklist.service.js).
   // Nullable, same reasoning as isMortgaged: null means "not recorded".
   hasCoOwners: z.boolean().optional(),
@@ -85,9 +91,9 @@ const createPropertySchema = z.object({
   // Added so a partner can edit every field of their own listing.
   balconies: z.number().int().min(0).optional(),
   unitsLeft: z.number().int().min(0).optional(),
-  floorPlanUrl: z.string().url().max(2000).optional(),
-  virtualTourUrl: z.string().url().max(2000).optional(),
-  videoUrl: z.string().url().max(2000).optional(),
+  floorPlanUrl: typedLink(z.string().url().max(2000)).optional(),
+  virtualTourUrl: typedLink(z.string().url().max(2000)).optional(),
+  videoUrl: typedLink(z.string().url().max(2000)).optional(),
 });
 
 // PATCH /properties/:id (partner): every field optional, and the optional ones can be cleared with null. Required fields
@@ -133,7 +139,7 @@ const searchSchema = paginationSchema.extend({
 const constructionUpdateSchema = z.object({
   milestoneTitle: z.string().min(3).max(200),
   description:    z.string().max(2000).optional(),
-  mediaUrls:      z.array(z.string().url()).max(10).optional(),
+  mediaUrls:      z.array(typedLink(z.string().url())).max(10).optional(),
   completionPct:  z.number().int().min(0).max(100).optional(),
 });
 

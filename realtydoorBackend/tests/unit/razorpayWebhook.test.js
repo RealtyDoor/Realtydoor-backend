@@ -235,10 +235,24 @@ describe('refund.created', () => {
     expect(createNotification).not.toHaveBeenCalled();
   });
 
-  test('the app\'s own refund still being written (REFUNDED, no refund id yet) is not reported as an unexpected refund', async () => {
-    prisma.escrowTransaction.findFirst.mockResolvedValue(held({ status: 'REFUNDED' }));
-    await call(refund(100000));
-    expect(prisma.escrowTransaction.updateMany).not.toHaveBeenCalled();
+  test('the app\'s own refund still being written (REFUNDED, no refund id yet, just claimed): Razorpay is asked to send it again (500), never an alarm', async () => {
+    prisma.escrowTransaction.findFirst.mockResolvedValue(held({ status: 'REFUNDED', refundedAt: new Date() }));
+    const res = await call(refund(100000));
+    expect(res.statusCode).toBe(500);
+    expect(prisma.escrowTransaction.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundIds: expect.anything() }) }));
+    expect(broadcastNotification).not.toHaveBeenCalled();
+  });
+
+  test('AUDIT RUN-2: the app sent a refund but lost the answer; once its call is over, the event records the refund (it is not forgotten)', async () => {
+    prisma.escrowTransaction.findFirst.mockResolvedValue(held({ status: 'REFUNDED', refundedAt: new Date(Date.now() - 10 * 60 * 1000), refundReason: 'BUYER_CANCEL' }));
+    prisma.escrowTransaction.updateMany.mockResolvedValue({ count: 1 });
+    const res = await call(refund(100000));
+    expect(res.statusCode).toBe(200);
+    expect(prisma.escrowTransaction.updateMany).toHaveBeenCalledWith({
+      where: { id: 'e1', status: 'REFUNDED', refundIds: { isEmpty: true } },
+      data: { razorpayRefundId: 'rfnd_1', refundIds: { push: 'rfnd_1' }, refundedAmountPaise: 100000 },
+    });
+    expect(ledger.onRefund).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), expect.objectContaining({ refundPaise: 100000, reason: 'BUYER_CANCEL' }), expect.objectContaining({ refundId: 'rfnd_1' }));
     expect(broadcastNotification).not.toHaveBeenCalled();
   });
 
@@ -378,12 +392,24 @@ describe('payouts', () => {
 
   test.each([['payout.failed', 'failed'], ['payout.rejected', 'rejected'], ['payout.reversed', 'reversed']])('%s flags a released escrow for manual review', async (event, status) => {
     prisma.escrowTransaction.findFirst.mockResolvedValue({ id: 'e1', status: 'RELEASED', amount: 50000, razorpayPayoutId: 'pout_s', adminNote: 'earlier' });
+    prisma.escrowTransaction.updateMany.mockResolvedValue({ count: 1 });
     await call(failure(event, status));
-    const data = prisma.escrowTransaction.update.mock.calls[0][0].data;
+    const write = prisma.escrowTransaction.updateMany.mock.calls.find((c) => c[0].data.status === 'HELD_PAYOUT_FAILED')[0];
+    expect(write.where).toEqual({ id: 'e1', status: 'RELEASED' }); // guarded on the status read (audit run-2 fix review)
+    const data = write.data;
     expect(data).toMatchObject({ status: 'HELD_PAYOUT_FAILED', sellerPayoutStatus: status, sellerPayoutFailureReason: 'bank said no' });
     expect(data.adminNote).toContain('earlier | seller payout');
     expect(broadcastNotification).toHaveBeenCalled();
     expect(ledger.onPayoutStatus).toHaveBeenCalled();
+  });
+
+  test('AUDIT RUN-2: an escrow refunded while the failure event was on its way is not turned back into payout-failed; only the leg is recorded', async () => {
+    prisma.escrowTransaction.findFirst.mockResolvedValue({ id: 'e1', status: 'RELEASED', amount: 50000, razorpayPayoutId: 'pout_s', adminNote: '' });
+    prisma.escrowTransaction.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 });
+    await call(failure('payout.failed', 'failed'));
+    const calls = prisma.escrowTransaction.updateMany.mock.calls.map((c) => c[0]);
+    expect(calls[0].where).toEqual({ id: 'e1', status: 'RELEASED' });
+    expect(calls[1]).toEqual({ where: { id: 'e1' }, data: { sellerPayoutStatus: 'failed', sellerPayoutFailureReason: 'bank said no' } });
   });
 
   test('REPLAY: the same failure for a leg already recorded as failed is not recorded or announced twice', async () => {

@@ -2,7 +2,7 @@ const cron = require('node-cron');
 const prisma = require('../lib/prisma');
 const { sendBuyerFeedbackRequest } = require('../lib/wati');
 const logger = require('../lib/logger');
-const { notYet } = require('./whatsappFeedback');
+const { notYet, leadsOfWithdrawnBuyers } = require('./whatsappFeedback');
 
 // Runs every hour.
 // Sends a second WhatsApp nudge 7 days after the buyer replied STILL_DECIDING (Appendix C.4).
@@ -31,9 +31,14 @@ function start() {
 
     if (!leads.length) return;
 
+    // Security audit run-2 (28 Nov 2026), users/consent-withdrawal-all-not-enforced: skip buyers who withdrew or asked for deletion.
+    const skip = await leadsOfWithdrawnBuyers(leads);
+    if (!skip) return;
+
     logger.info(`[StillDecidingJob] Processing ${leads.length} lead(s)`);
 
     for (const lead of leads) {
+      if (skip.has(lead.id)) continue;
       try {
         const partnerName = lead.assignedPartner?.companyName
           || lead.assignedPartner?.name

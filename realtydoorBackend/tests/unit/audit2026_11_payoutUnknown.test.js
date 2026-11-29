@@ -128,7 +128,7 @@ describe('the retry itself gets no answer', () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(row({ sellerPayoutStatus: 'failed', razorpayPayoutId: 'pout_old', partnerPayoutStatus: 'failed', razorpayPartnerPayoutId: 'pout_p' }));
     rz.rawGet.mockResolvedValue({ status: 'failed' });
     await retry();
-    const data = prisma.escrowTransaction.update.mock.calls.at(-1)[0].data;
+    const data = prisma.escrowTransaction.updateMany.mock.calls.at(-1)[0].data; // guarded final write (audit run-2)
     expect(data).toMatchObject({ razorpayPayoutId: 'pout_new', sellerPayoutStatus: 'queued' });
     expect(data.status).toBeUndefined();
   });

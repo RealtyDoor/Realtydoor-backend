@@ -90,6 +90,26 @@ router.post('/leads/pool/take', requirePermission(['LEADS', 'SALES']), async (re
 router.post('/leads/:id/pool/outcome', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
   try { success(res, await leadCalling.recordOutcome(req.user, req.params.id, req.body || {}, req.ip)); } catch (err) { next(err); }
 });
+// Phone calls on the company number (modules/telephony): start a call from a lead, and see the calls on it.
+const telephony = require('../telephony/telephony.service');
+router.post('/leads/:id/call', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await telephony.startCall(req.user, req.params.id, req.ip)); } catch (err) { next(err); }
+});
+router.get('/leads/:id/calls', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await telephony.listCalls(req.user, req.params.id)); } catch (err) { next(err); }
+});
+router.get('/calls/missed', requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await telephony.missedCalls(req.user)); } catch (err) { next(err); }
+});
+router.post('/calls/:id/called-back', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await telephony.markCalledBack(req.user, req.params.id, req.ip)); } catch (err) { next(err); }
+});
+router.get('/calls/summary', requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await telephony.callSummary(req.user, req.query.range)); } catch (err) { next(err); }
+});
+router.patch('/staff/:id/call-phone', validateObjectId('id'), requirePermission('STAFF'), async (req, res, next) => {
+  try { success(res, await telephony.setCallPhone(req.params.id, req.body?.callPhone, req.user, req.ip)); } catch (err) { next(err); }
+});
 router.post('/leads/pool/release', requirePermission('LEADS'), async (req, res, next) => {
   try { success(res, await leadPool.releaseLeads(req.body?.ids, req.user, req.ip)); } catch (err) { next(err); }
 });

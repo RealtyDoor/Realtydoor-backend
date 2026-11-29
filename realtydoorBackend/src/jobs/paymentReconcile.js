@@ -136,16 +136,16 @@ async function applyLivePayoutStatus(escrow, leg, payoutId, live) {
     && ['RELEASED', 'HELD_PAYOUT_FAILED'].includes(escrow.status)
     && currentLegStatus !== live.status) {
     const reason = live.status_details?.description || live.status; // BE-20
-    await prisma.escrowTransaction.update({
-      where: { id: escrow.id },
-      data: {
-        status: 'HELD_PAYOUT_FAILED',
-        adminNote: `${escrow.adminNote ? `${escrow.adminNote} | ` : ''}${leg} payout ${live.status} (${payoutId}): ${reason} — needs manual review (reconciled)`,
-        ...(leg === 'seller'
-          ? { sellerPayoutStatus: live.status, sellerPayoutFailureReason: reason }
-          : { partnerPayoutStatus: live.status, partnerPayoutFailureReason: reason }),
-      },
+    // Security audit run-2 (fix review): guarded on the status just read, so an escrow another action refunded meanwhile is never
+    // turned back into payout-failed (a retry could then pay the seller after the buyer was refunded). Then only the leg is recorded.
+    const legData = leg === 'seller'
+      ? { sellerPayoutStatus: live.status, sellerPayoutFailureReason: reason }
+      : { partnerPayoutStatus: live.status, partnerPayoutFailureReason: reason };
+    const flagged = await prisma.escrowTransaction.updateMany({
+      where: { id: escrow.id, status: escrow.status },
+      data: { status: 'HELD_PAYOUT_FAILED', adminNote: `${escrow.adminNote ? `${escrow.adminNote} | ` : ''}${leg} payout ${live.status} (${payoutId}): ${reason} — needs manual review (reconciled)`, ...legData },
     });
+    if (flagged.count === 0) await prisma.escrowTransaction.updateMany({ where: { id: escrow.id }, data: legData });
     const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
     if (admins.length > 0) {
       await broadcastNotification({

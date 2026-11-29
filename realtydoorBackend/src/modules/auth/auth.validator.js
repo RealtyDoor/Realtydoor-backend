@@ -31,6 +31,9 @@ const signupOtpSchema = z.object({
 const signupVerifySchema = z.object({
   phone: phoneField,
   code: codeField,
+  // The email the person typed on the signup form. When sent, the account is created only if it matches the details the code
+  // was sent for (audit run-2). Optional so an app screen loaded before this change still completes.
+  email: emailField.optional(),
 });
 
 const loginOtpSchema = z.object({

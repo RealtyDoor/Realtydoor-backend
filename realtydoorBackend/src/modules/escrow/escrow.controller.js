@@ -6,6 +6,20 @@ const { createOrderSchema, releaseEscrowSchema, freezeEscrowSchema, refundEscrow
 const { verifyPaymentSignature } = require('../../lib/razorpay');
 const { verifyPaymentSchema } = require('../../lib/paymentSchemas');
 const ApiError = require('../../utils/ApiError');
+const { withKeyLock } = require('../../lib/keyLock');
+
+// Security audit run-2 (28 Nov 2026, escrowPayout.retryPayout-claim-does-not-exclude-refundRemaining). Retry, resolve and
+// refund-remaining on one stuck escrow each move money or decide that it moved. Two of them overlapping (two tabs, two admins)
+// paid the token out twice. One lock per escrow lets only one run at a time; the second gets a clear 409. The lock outlives the
+// RazorpayX penny-drop wait (staleSeconds) and is only taken over if a crashed process left it behind.
+const PAYOUT_LOCK_STALE_SECONDS = 600;
+async function oneMoneyActionAtATime(escrowId, fn) {
+  const r = await withKeyLock(`escrow-payout:${escrowId}`, fn, { staleSeconds: PAYOUT_LOCK_STALE_SECONDS });
+  if (r.busy) {
+    throw new ApiError(409, 'Another payout action on this escrow is still running. Wait for it to finish, then refresh.', { code: 'ESCROW_ACTION_IN_PROGRESS' });
+  }
+  return r.value;
+}
 
 async function createOrder(req, res, next) {
   try {
@@ -186,7 +200,7 @@ async function getPayouts(req, res, next) {
 async function retryPayout(req, res, next) {
   try {
     const body = retryPayoutSchema.parse(req.body);
-    const escrow = await payoutService.retryPayout(req.params.id, body, req.user.id, req.ip);
+    const escrow = await oneMoneyActionAtATime(req.params.id, () => payoutService.retryPayout(req.params.id, body, req.user.id, req.ip));
     success(res, escrow, 'Payout retried');
   } catch (err) { next(err); }
 }
@@ -194,7 +208,7 @@ async function retryPayout(req, res, next) {
 async function resolvePayout(req, res, next) {
   try {
     const body = resolvePayoutSchema.parse(req.body);
-    const escrow = await payoutService.resolvePayout(req.params.id, body, req.user.id, req.ip);
+    const escrow = await oneMoneyActionAtATime(req.params.id, () => payoutService.resolvePayout(req.params.id, body, req.user.id, req.ip));
     success(res, escrow, 'Escrow marked resolved');
   } catch (err) { next(err); }
 }
@@ -202,7 +216,7 @@ async function resolvePayout(req, res, next) {
 async function refundRemaining(req, res, next) {
   try {
     const { note } = refundRemainingSchema.parse(req.body);
-    const escrow = await payoutService.refundRemaining(req.params.id, note, req.user.id, req.ip);
+    const escrow = await oneMoneyActionAtATime(req.params.id, () => payoutService.refundRemaining(req.params.id, note, req.user.id, req.ip));
     success(res, escrow, 'Remaining amount refunded');
   } catch (err) { next(err); }
 }

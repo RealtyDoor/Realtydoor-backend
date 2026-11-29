@@ -1,6 +1,12 @@
 const { z } = require('zod');
 const { objectId } = require('../../utils/validators');
 const { phoneField } = require('../../lib/phoneUtils');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. Answers echo what was
+// typed, and every answer signs private file links, so a private link typed as a whole text field came back as a fresh signed link.
+// Typed text never needs to be one. (Ticket photos are real uploads into a private folder and are not checked here.)
+const profileText = (schema) => schema.refine((v) => !isPrivateFileLink(v), { message: PRIVATE_LINK_MESSAGE });
 
 const requestPhoneOtpSchema = z.object({
   phone: phoneField,
@@ -33,8 +39,8 @@ const raiseTicketSchema = z.object({
   // subscription behind them. Omitted entirely when the user has none; sent
   // when they do (still validated for ownership in raiseTicket itself).
   subscriptionId: objectId.optional(),
-  subject: z.string().min(3, 'Subject must be at least 3 characters').max(200),
-  description: z.string().min(5, 'Description must be at least 5 characters').max(2000),
+  subject: profileText(z.string().min(3, 'Subject must be at least 3 characters').max(200)),
+  description: profileText(z.string().min(5, 'Description must be at least 5 characters').max(2000)),
   category: z.enum(['PLUMBING', 'ELECTRICAL', 'PAINTING', 'GENERAL']).optional(),
   priority: z.enum(['NORMAL', 'HIGH', 'URGENT']).optional(),
   propertyId: objectId.optional(),
@@ -46,16 +52,16 @@ const raiseTicketSchema = z.object({
 });
 
 const reopenTicketSchema = z.object({
-  reason: z.string().min(3, 'Reason must be at least 3 characters').max(1000),
+  reason: profileText(z.string().min(3, 'Reason must be at least 3 characters').max(1000)),
 });
 
 const verifyTicketSchema = z.object({
   vendorRating: z.number().int().min(1).max(5).optional(),
-  vendorRatingComment: z.string().max(1000).optional(),
+  vendorRatingComment: profileText(z.string().max(1000)).optional(),
 });
 
 const ticketCommentSchema = z.object({
-  text: z.string().min(1).max(2000),
+  text: profileText(z.string().min(1).max(2000)),
   photos: z.array(z.string().url()).max(10).optional(),
 });
 
@@ -78,7 +84,7 @@ const createLoanSchema = z.object({
   propertyId: objectId,
   // The inquiry the buyer applied from (optional: when absent, the buyer's matching visited, paid inquiry for that property is used).
   leadId: objectId.optional(),
-  preferredBank: z.string().max(100).optional(),
+  preferredBank: profileText(z.string().max(100)).optional(),
   loanAmountRequestedPaise: z.number().int().positive().optional(),
   tenureMonths: z.number().int().positive().max(480).optional(),
   submittedDocIds: z.array(objectId).max(20).optional(),
@@ -95,21 +101,21 @@ const notificationPreferencesSchema = z.object({
 });
 
 const updateProfileSchema = z.object({
-  name:    z.string().min(2).max(100).optional(),
+  name:    profileText(z.string().min(2).max(100)).optional(),
   isNRI:   z.boolean().optional(),
-  address: z.string().max(500).optional(),
+  address: profileText(z.string().max(500)).optional(),
   language: z.enum(['en', 'kn', 'hi']).optional(),
   notificationPreferences: notificationPreferencesSchema.optional(),
   buyerType: z.enum(['BUYER', 'RENTER', 'INVESTOR']).optional(),
-  city:      z.string().max(100).optional(),
-  budget:    z.string().max(100).optional(),
-  bhk:       z.array(z.string()).optional(),
+  city:      profileText(z.string().max(100)).optional(),
+  budget:    profileText(z.string().max(100)).optional(),
+  bhk:       z.array(profileText(z.string())).optional(),
   timeline:  z.enum(['NOW', '3_6_MONTHS', 'BROWSING']).optional(),
 }).refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided' });
 
 const requestVideoTourSchema = z.object({
   propertyId: objectId,
-  userNote:   z.string().max(500).optional(),
+  userNote:   profileText(z.string().max(500)).optional(),
 });
 
 const raiseDisputeSchema = z.object({
@@ -117,18 +123,18 @@ const raiseDisputeSchema = z.object({
     errorMap: () => ({ message: 'type must be LEAD, ESCROW, or SERVICE' }),
   }),
   referenceId: objectId,
-  reason:      z.string().min(5).max(200),
-  description: z.string().min(10).max(2000),
+  reason:      profileText(z.string().min(5).max(200)),
+  description: profileText(z.string().min(10).max(2000)),
 });
 
 const rateLeadSchema = z.object({
   rating:  z.number().int().min(1).max(5),
-  comment: z.string().max(1000).optional(),
+  comment: profileText(z.string().max(1000)).optional(),
 });
 
 const cancelLeadSchema = z.object({
-  reason:      z.string().min(3).max(1000),
-  reasonLabel: z.string().min(2).max(200),
+  reason:      profileText(z.string().min(3).max(1000)),
+  reasonLabel: profileText(z.string().min(2).max(200)),
   // Money model Rev 3 — the buyer has seen and accepted the cancellation charge.
   acceptCancellationCharge: z.boolean().optional(),
 });
@@ -160,7 +166,7 @@ const withdrawConsentSchema = z.object({
 // delete-account) sends no body and isn't validated against this.
 const requestDeletionSchema = z.object({
   confirm: z.literal(true, { errorMap: () => ({ message: 'confirm must be true to request account deletion' }) }),
-  reason: z.string().max(1000).optional(),
+  reason: profileText(z.string().max(1000)).optional(),
 });
 
 module.exports = {

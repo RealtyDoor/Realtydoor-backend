@@ -20,6 +20,7 @@ const ALLOWED = {
   'jobs/leadHygiene.js': 'looks up a USER account by phone, not a lead',
   'modules/admin/leadCalling.service.js': 'the do-not-contact mark covers every lead with that number, in or out of the pool',
   'modules/users/users.service.js': 'the claim lookups carry LIVE_LEADS in an AND list',
+  'modules/telephony/telephony.service.js': 'a phone call is matched to the lead by number, pool leads included: the calling list is what makes the calls',
   'modules/wati/whatsappInbox.service.js': 'name search in the staff inbox only',
 };
 

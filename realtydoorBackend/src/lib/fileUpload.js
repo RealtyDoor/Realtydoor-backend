@@ -167,11 +167,18 @@ async function copyFile(srcKey, destFolder) {
   return { url: `https://${BUCKET}.s3.${REGION}.amazonaws.com/${key}`, key };
 }
 
+// Stores bytes we fetched ourselves (a call recording) under a fixed key. The folder must be private (see lib/signedUrls.js).
+async function putBuffer(key, buffer, contentType) {
+  await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: buffer, ContentType: contentType }));
+  return { url: `https://${BUCKET}.s3.${REGION}.amazonaws.com/${key}`, key };
+}
+
 async function deleteFile(s3Key) {
   await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: s3Key }));
 }
 
 module.exports = {
+  putBuffer,
   propertyImageUploader,
   propertyVideoUploader,
   propertyMediaUploader,

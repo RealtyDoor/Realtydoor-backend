@@ -19,6 +19,35 @@ const dueWhere = (now = Date.now()) => ({
   AND: [notYet('whatsappSentAt'), notYet('doNotContactAt')], // L3: a buyer who asked not to be contacted is not asked
 });
 
+// Security audit run-2 (28 Nov 2026), users/consent-withdrawal-all-not-enforced. These jobs message lead.buyerPhone with no user,
+// so notificationGate fails open. A buyer who withdrew all consent or asked for account deletion must not get the feedback bot or
+// the follow-up nudge. Matched by the lead's buyerId and, for a lead typed in without one, by the same mobile number. Nothing is
+// written to the lead, so cancelling the deletion lets the messages resume inside their usual windows.
+// Returns the ids of leads to skip, or null when the check itself failed (the caller then sends nothing this run).
+async function leadsOfWithdrawnBuyers(leads) {
+  const ids = [...new Set(leads.map((l) => l.buyerId).filter(Boolean))];
+  const phones = [...new Set(leads.map((l) => l.buyerPhone).filter(Boolean))];
+  if (!ids.length && !phones.length) return new Set();
+  let users;
+  try {
+    users = (await prisma.user.findMany({
+      where: {
+        AND: [
+          { OR: [...(ids.length ? [{ id: { in: ids } }] : []), ...(phones.length ? [{ phone: { in: phones } }] : [])] },
+          { OR: [{ consentWithdrawnAt: { not: null } }, { deletionRequestedAt: { not: null } }, { deletedAt: { not: null } }] },
+        ],
+      },
+      select: { id: true, phone: true },
+    })) || [];
+  } catch (err) {
+    logger.error('[Jobs] withdrawn-buyer check failed; sending nothing this run', { error: err.message });
+    return null;
+  }
+  const badIds = new Set(users.map((u) => u.id));
+  const badPhones = new Set(users.map((u) => u.phone).filter(Boolean));
+  return new Set(leads.filter((l) => (l.buyerId && badIds.has(l.buyerId)) || badPhones.has(l.buyerPhone)).map((l) => l.id));
+}
+
 function start() {
   cron.schedule('0 * * * *', async () => {
     let leads;
@@ -35,9 +64,13 @@ function start() {
 
     if (!leads.length) return;
 
+    const skip = await leadsOfWithdrawnBuyers(leads);
+    if (!skip) return;
+
     logger.info(`[WhatsAppFeedbackJob] Processing ${leads.length} lead(s)`);
 
     for (const lead of leads) {
+      if (skip.has(lead.id)) continue; // buyer withdrew consent or asked for deletion
       try {
         const partnerName = lead.assignedPartner?.companyName
           || lead.assignedPartner?.name
@@ -69,4 +102,4 @@ function start() {
   logger.info('[Jobs] WhatsApp feedback job scheduled (every hour)');
 }
 
-module.exports = { start, dueWhere, notYet };
+module.exports = { start, dueWhere, notYet, leadsOfWithdrawnBuyers };

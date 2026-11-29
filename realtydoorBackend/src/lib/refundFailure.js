@@ -76,4 +76,36 @@ async function recordRefundFailure({ escrowId, actorId, actorRole = 'ADMIN', ip,
   }
 }
 
-module.exports = { razorpayErrorText, isClearRefusal, isLowBalance, refundFailure, recordRefundFailure };
+// Security audit run-2 (28 Nov 2026). A refund call that got no clear answer (a timeout, a dropped connection, a 5xx) may have been
+// made. Putting the escrow back to HELD then let the same token be released to the seller as well. The caller keeps the escrow in
+// its refunded state (never releasable), and this writes the audit entry, tells the admins in plain words and gives the error.
+const UNCONFIRMED_ADMIN = 'Razorpay did not answer this refund, so it may or may not have gone through. The escrow stays marked as refunded '
+  + 'so it cannot be released. Check this payment in the Razorpay dashboard: if the refund is there, it is recorded automatically when '
+  + 'Razorpay reports it; if it is not, record or redo the refund by hand.';
+const UNCONFIRMED_BUYER = 'Your refund has been sent and is being confirmed. You do not need to do anything. If it does not show in a few days, contact support.';
+
+async function recordRefundUnconfirmed({ escrowId, actorId, actorRole = 'ADMIN', ip, amountPaise, paymentId, route, err }) {
+  const providerMessage = razorpayErrorText(err);
+  logger.error('[escrow] Razorpay refund outcome unknown: escrow kept non-releasable', { escrowId, route, paymentId, amountPaise, actorRole, statusCode: err?.statusCode, error: providerMessage });
+  try {
+    await createAuditLog({
+      adminId: actorId || null, actorRole, action: 'ESCROW_REFUND_UNCONFIRMED', targetType: 'EscrowTransaction', targetId: escrowId,
+      reason: 'Razorpay did not answer the refund',
+      after: { route, amountPaise, paymentId, providerMessage, statusCode: err?.statusCode ?? null },
+      ipAddress: ip,
+    });
+  } catch (auditErr) {
+    logger.error('[escrow] Could not write the unconfirmed refund to the audit trail', { escrowId, error: auditErr?.message });
+  }
+  try {
+    await notifyAdmins({ title: 'Refund not confirmed by Razorpay', message: `A refund of ${rupees(amountPaise)} (payment ${paymentId}). ${UNCONFIRMED_ADMIN}`, type: 'ESCROW_PAYOUT_FAILED', linkUrl: '/admin/escrow' });
+  } catch (notifyErr) {
+    logger.error('[escrow] Could not alert admins about the unconfirmed refund', { escrowId, error: notifyErr?.message });
+  }
+}
+
+function refundUnconfirmed({ forBuyer = false } = {}) {
+  return new ApiError(502, forBuyer ? UNCONFIRMED_BUYER : UNCONFIRMED_ADMIN, { code: 'REFUND_UNCONFIRMED' });
+}
+
+module.exports = { razorpayErrorText, isClearRefusal, isLowBalance, refundFailure, recordRefundFailure, recordRefundUnconfirmed, refundUnconfirmed };

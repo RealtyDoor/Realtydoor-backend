@@ -1,5 +1,6 @@
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
+const logger = require('../../lib/logger');
 const { LIVE_PARTNER, listingOwnerBlocker } = require('../../lib/partnerStanding');
 const { withKeyLock } = require('../../lib/keyLock');
 const { isTrustedMediaUrl } = require('../../lib/trustedUrl');
@@ -732,7 +733,10 @@ async function withdrawConsent(userId, scope, ipAddress, userAgent) {
 
   const updated = await prisma.user.update({
     where: { id: userId },
-    data: { consentWithdrawnAt: new Date() },
+    // Security audit run-2 (28 Nov 2026), users/consent-withdrawal-all-not-enforced: withdrawing all consent also turns off
+    // marketing and the WhatsApp and email switches, so every sender that reads them stops. Transactional and legal notices
+    // ignore these switches and still go. In-app (notifPush) is left alone: it is not a message sent to the buyer's phone or inbox.
+    data: { consentWithdrawnAt: new Date(), marketingOptIn: false, marketingOptInAt: null, notifWhatsapp: false, notifEmail: false },
     select: { id: true, consentWithdrawnAt: true },
   });
   await createPrivacyAuditLog({ userId, action: 'CONSENT_WITHDRAWN', ipAddress, userAgent, metadata: { scope: normalizedScope } });
@@ -847,6 +851,13 @@ async function deleteDocument(userId, docId) {
     });
   }
 
+  // Security audit run-2: the stored file is deleted too (it used to stay in the bucket for good). A file a past loan record still
+  // points to is kept with that record; only this row goes.
+  const { vaultKeyOf, loanDocumentIds } = require('../../lib/accountDeletion');
+  const key = vaultKeyOf(doc.fileUrl);
+  if (key && !(await loanDocumentIds(userId)).has(String(docId))) {
+    await require('../../lib/fileUpload').deleteFile(key).catch((err) => logger.warn('[deleteDocument] stored file not deleted', { docId, error: err.message }));
+  }
   await prisma.userDocument.delete({ where: { id: docId } });
 }
 

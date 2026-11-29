@@ -1,6 +1,7 @@
 const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { awsClientCredentials } = require('./awsCredentials');
+const logger = require('./logger');
 
 // BUG-048 — private uploads (allocation letters and visit photos, KYC papers, buyer documents, listing papers, tax invoices,
 // ticket evidence) are stored in the bucket under these folders, and the database keeps their plain bucket link. A plain link works
@@ -66,10 +67,18 @@ async function signDeep(value) {
 
 // Express middleware: signs private links in every JSON body sent from here on. If signing fails the plain body is sent, so a
 // signing problem never turns a working page into an error.
+//
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:late-json-after-timeout-unhandled-rejection. The send runs
+// later, outside the controller's try/catch. A handler that answers after requestTimeout already sent its 503 used to throw
+// ERR_HTTP_HEADERS_SENT here as an unhandled rejection, and server.js stops the whole process on that. So: never write twice,
+// and never let this chain reject.
 function signPrivateUrls(req, res, next) {
   const send = res.json.bind(res);
   res.json = (body) => {
-    signDeep(body).then((signed) => send(signed), () => send(body));
+    signDeep(body)
+      .catch(() => body)
+      .then((out) => { if (!res.headersSent) send(out); })
+      .catch((err) => logger.warn('[signedUrls] response not sent', { error: err && err.message, path: req.originalUrl }));
     return res;
   };
   next();
@@ -84,6 +93,11 @@ function unsignUrl(value) {
   if (u.host !== bucketHost() || !u.searchParams.has('X-Amz-Signature')) return value;
   return `${u.origin}${u.pathname}`;
 }
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. Responses sign any
+// string that is a private file link of our bucket, so a private link typed into a free-text or free-link field would come back as a
+// fresh signed link: anyone who once saw a link could keep renewing it. Validators of such fields refuse these (plain or signed).
+const isPrivateFileLink = (value) => typeof value === 'string' && isPrivateUrl(unsignUrl(value));
+const PRIVATE_LINK_MESSAGE = 'This cannot be a link to a private Realtydoor file';
 function unsignDeep(value, depth = 0) {
   if (typeof value === 'string') return unsignUrl(value);
   if (depth > 12) return value;
@@ -96,4 +110,4 @@ function unsignRequestUrls(req, res, next) {
   next();
 }
 
-module.exports = { PUBLIC_PREFIXES, PRIVATE_PREFIXES, isPrivateUrl, signUrl, signDeep, signPrivateUrls, unsignUrl, unsignDeep, unsignRequestUrls };
+module.exports = { PUBLIC_PREFIXES, PRIVATE_PREFIXES, isPrivateUrl, isPrivateFileLink, PRIVATE_LINK_MESSAGE, signUrl, signDeep, signPrivateUrls, unsignUrl, unsignDeep, unsignRequestUrls };

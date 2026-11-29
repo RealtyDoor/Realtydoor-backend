@@ -163,10 +163,14 @@ async function signupOtp({ name, email, phone, isNRI, marketingOptIn, role }) {
   });
 }
 
-async function signupVerify({ phone, code }) {
+async function signupVerify({ phone, code, email }) {
   const { payload } = await otpAuth.verifyOtp({ phone, purpose: 'SIGNUP', code });
   if (!payload?.name || !payload?.email) {
     throw new ApiError(400, 'Signup session expired. Please start again.', { code: 'OTP_INVALID' });
+  }
+  // Audit run-2: the code must complete the signup the person on this screen started, not details someone else attached.
+  if (email && String(email).trim().toLowerCase() !== String(payload.email).trim().toLowerCase()) {
+    throw new ApiError(409, 'The details for this signup changed after the code was sent. Please start again.', { code: 'SIGNUP_DETAILS_CHANGED' });
   }
   return createAccount({
     name: payload.name,

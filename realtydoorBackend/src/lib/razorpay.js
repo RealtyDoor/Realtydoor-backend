@@ -175,6 +175,19 @@ async function refundPayment(paymentId, amountInPaise) {
   return razorpay.payments.refund(paymentId, { amount: amountInPaise });
 }
 
+// Security audit run-2 (28 Nov 2026, escrow.refund-rollback-on-unknown-outcome). After a refund call gets no answer, ask Razorpay
+// whether the refund was made anyway: the newest refund on this payment for exactly this amount, created since `sinceMs`, that we
+// have not recorded. Returns it, or null when none is listed. Throws when Razorpay cannot be asked (the caller then treats the
+// outcome as unknown).
+async function findRecentRefund(paymentId, amountInPaise, sinceMs, knownIds = []) {
+  const res = await rawGet(`/v1/payments/${encodeURIComponent(paymentId)}/refunds?count=100`);
+  const items = Array.isArray(res?.items) ? res.items : [];
+  const sinceSec = Math.floor((sinceMs - 60 * 1000) / 1000); // a minute of clock slack
+  return items
+    .filter((r) => r && r.amount === amountInPaise && !knownIds.includes(r.id) && (r.created_at || 0) >= sinceSec && r.status !== 'failed')
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0] || null;
+}
+
 // Both signature checks below must NEVER throw — a missing or wrong-length
 // `signature` (fully attacker/caller-controlled: a webhook header or request
 // body field) previously reached crypto.timingSafeEqual with mismatched
@@ -223,6 +236,7 @@ module.exports = {
   findPayoutByReference,
   validateFundAccountOrWarn,
   refundPayment,
+  findRecentRefund,
   verifyWebhookSignature,
   verifyPaymentSignature,
   // BE-2 — exported so escrowPayout.service.js can live-fetch a payout's

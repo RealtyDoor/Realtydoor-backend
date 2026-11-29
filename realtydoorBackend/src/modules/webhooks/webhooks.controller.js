@@ -13,6 +13,9 @@ const { createAuditLog } = require('../../lib/auditLog');
 
 // A signed body that can never be processed (no event name, or an event we handle without the object it must carry) is answered 400 before
 // anything is written. Unknown event names are fine (acknowledged and ignored). Only an event we recognise is checked for its entity.
+// How long refund() may still be waiting on Razorpay (its client times out after RAZORPAY_TIMEOUT_MS, 30 s by default), plus slack.
+const APP_REFUND_IN_FLIGHT_MS = Math.max(60 * 1000, (Number(process.env.RAZORPAY_TIMEOUT_MS) || 30000) * 2 + 30 * 1000);
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function isWellFormedEvent(body) {
   if (!isObj(body) || typeof body.event !== 'string' || !body.event || body.event.length > 100) return false;
@@ -219,11 +222,47 @@ async function razorpay(req, res) {
         // so a refund arriving while HELD_PAYOUT_FAILED is itself a
         // double-payment already in progress, not a normal refund to wave
         // through. It needs a human, same as any other unexpected state.
-        if (escrow.status === 'REFUNDED' && !escrow.razorpayRefundId && !(escrow.refundIds || []).length) {
-          // The app's own refund is in progress: refund() marks REFUNDED before it calls Razorpay and writes the refund id
-          // right after. This event simply arrived first; it is not an "unexpected refund". If refund() died half way,
-          // the reconcile job alerts admins about a REFUNDED row with no refund id.
-          logger.info('[RazorpayWebhook] refund.created arrived while the app refund is still being recorded', { escrowId: escrow.id, refundId });
+        if (escrow.unconfirmedRefundPaise && escrow.unconfirmedRefundPaise === amount) {
+          // Security audit run-2 (fix review): a partial or remaining refund the app sent without getting an answer. Its amount
+          // is already counted in refundedAmountPaise, so only the id is recorded (adding it again double-counted the refund).
+          const recorded = await prisma.escrowTransaction.updateMany({
+            where: { id: escrow.id, unconfirmedRefundPaise: amount, NOT: { refundIds: { has: refundId } } },
+            data: { refundIds: { push: refundId }, razorpayRefundId: refundId, unconfirmedRefundPaise: null },
+          });
+          if (recorded.count === 1) {
+            await ledger.onRefund(escrow, {
+              refundPaise: amount, reason: escrow.refundReason || 'ADMIN_PARTIAL', cancellationChargePaise: 0,
+              note: 'Refund recorded from Razorpay: the app sent it but did not get the answer',
+            }, { refundId, actor: { createdByType: 'WEBHOOK' } });
+            await createAuditLog({
+              actorRole: 'WEBHOOK', action: 'ESCROW_REFUND_RECORDED', targetType: 'EscrowTransaction', targetId: escrow.id,
+              after: { refundId, refundPaise: amount, source: 'app refund with a lost answer (already counted)' },
+            }).catch((e) => logger.warn('[RazorpayWebhook] audit of a recovered refund failed', { error: e.message }));
+          }
+        } else if (escrow.status === 'REFUNDED' && !escrow.razorpayRefundId && !(escrow.refundIds || []).length) {
+          // The app's own refund: refund() marks REFUNDED before it calls Razorpay and writes the refund id right after.
+          // Security audit run-2 (28 Nov 2026): this event used to be acknowledged and forgotten here, so when the app's call
+          // lost its answer the refund was never recorded. While the call can still be running, Razorpay is asked to send the
+          // event again (500). After that, the refund is recorded from this event.
+          const sinceClaimMs = Date.now() - new Date(escrow.refundedAt || 0).getTime();
+          if (sinceClaimMs < APP_REFUND_IN_FLIGHT_MS) {
+            throw new Error(`refund.created ${refundId}: the app refund may still be recording it; retry later`);
+          }
+          const recorded = await prisma.escrowTransaction.updateMany({
+            where: { id: escrow.id, status: 'REFUNDED', refundIds: { isEmpty: true } },
+            data: { razorpayRefundId: refundId, refundIds: { push: refundId }, refundedAmountPaise: amount },
+          });
+          if (recorded.count === 1) {
+            await ledger.onRefund(escrow, {
+              refundPaise: amount, reason: escrow.refundReason || 'ADMIN_TOKEN_ONLY', cancellationChargePaise: 0,
+              note: 'Refund recorded from Razorpay: the app sent it but did not get the answer',
+            }, { refundId, actor: { createdByType: 'WEBHOOK' } });
+            await createAuditLog({
+              actorRole: 'WEBHOOK', action: 'ESCROW_REFUND_RECORDED', targetType: 'EscrowTransaction', targetId: escrow.id,
+              before: { status: 'REFUNDED', refundIds: [] }, after: { refundId, refundPaise: amount, source: 'app refund with a lost answer' },
+            }).catch((e) => logger.warn('[RazorpayWebhook] audit of a recovered refund failed', { error: e.message }));
+            logger.info('[RazorpayWebhook] recorded an app refund whose answer was lost', { escrowId: escrow.id, refundId });
+          }
         } else if (!['HELD', 'FROZEN', 'PARTIALLY_REFUNDED'].includes(escrow.status)) {
           logger.warn('[RazorpayWebhook] refund.created for an escrow not in a refundable state — not touching status', { escrowId: escrow.id, status: escrow.status, refundId });
           const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
@@ -444,16 +483,16 @@ async function razorpay(req, res) {
         // adminNote's free text.
         const reason = statusDetails?.description || status;
 
-        await prisma.escrowTransaction.update({
-          where: { id: escrow.id },
-          data: {
-            status: 'HELD_PAYOUT_FAILED',
-            adminNote: `${escrow.adminNote ? `${escrow.adminNote} | ` : ''}${leg} payout ${status} (${payoutId}): ${reason} — needs manual review`,
-            ...(leg === 'seller'
-              ? { sellerPayoutStatus: status, sellerPayoutFailureReason: reason }
-              : { partnerPayoutStatus: status, partnerPayoutFailureReason: reason }),
-          },
+        // Security audit run-2 (fix review): guarded on the status just read, so an escrow another action refunded meanwhile is never
+        // turned back into payout-failed (a retry could then pay the seller after the buyer was refunded). Then only the leg is recorded.
+        const legData = leg === 'seller'
+          ? { sellerPayoutStatus: status, sellerPayoutFailureReason: reason }
+          : { partnerPayoutStatus: status, partnerPayoutFailureReason: reason };
+        const flagged = await prisma.escrowTransaction.updateMany({
+          where: { id: escrow.id, status: escrow.status },
+          data: { status: 'HELD_PAYOUT_FAILED', adminNote: `${escrow.adminNote ? `${escrow.adminNote} | ` : ''}${leg} payout ${status} (${payoutId}): ${reason} — needs manual review`, ...legData },
         });
+        if (flagged.count === 0) await prisma.escrowTransaction.updateMany({ where: { id: escrow.id }, data: legData });
 
         const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
         if (admins.length > 0) {

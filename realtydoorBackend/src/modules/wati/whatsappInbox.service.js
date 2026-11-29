@@ -4,6 +4,7 @@ const logger = require('../../lib/logger');
 const { onlyLive } = require('../../lib/poolLeads');
 const li = require('../../lib/leadIntake');
 const { createNotification, notifyAdmins } = require('../../lib/notifications');
+const { redactRow, redactText, maskCodeDigits } = require('../../lib/codeTemplates');
 
 const REPLY_ALERT_GAP_MS = 10 * 60 * 1000;
 
@@ -71,6 +72,9 @@ async function alertReply(lead, m) {
  */
 async function recordMessage(body) {
   const m = readMessage(body);
+  // Code-looking digits are hidden once here, so the thread row, the lead note, the staff alert and the intake all get the same safe text
+  // (security audit run-2 fix review).
+  if (m && m.text) m.text = redactText(null, m.text);
   if (!m.phone || (!m.text && !m.mediaUrl)) return { status: 'ignored' };
 
   if (m.watiMessageId) {
@@ -83,7 +87,7 @@ async function recordMessage(body) {
   const lead = await prisma.lead.findFirst({ where: onlyLive({ buyerPhone: m.phone }), orderBy: { createdAt: 'desc' }, select: { id: true, status: true, refCode: true, ownerStaffId: true, buyerName: true } });
   const row = await prisma.whatsAppMessage.create({
     data: {
-      phone: m.phone, direction: m.fromUs ? 'OUT' : 'IN', kind: m.kind, text: m.text || null, mediaUrl: m.mediaUrl, senderName: m.senderName,
+      phone: m.phone, direction: m.fromUs ? 'OUT' : 'IN', kind: m.kind, text: redactText(null, m.text || null), mediaUrl: m.mediaUrl, senderName: m.senderName,
       watiMessageId: m.watiMessageId, status: m.fromUs ? 'SENT' : 'RECEIVED', referral: m.referral || undefined, raw: body, at: m.at,
       ...(lead && { leadId: lead.id }),
     },
@@ -136,7 +140,7 @@ async function listConversations({ search, limit = 40 } = {}) {
   const leadByPhone = new Map(liveLeads.map((l) => [l.buyerPhone, l]));   // oldest first, so a buyer's newest lead wins
   for (const c of liveItems) {
     const lead = leadByPhone.get(c.phone) || null;
-    out.push({ phone: c.phone, name: lead?.buyerName || c.name || null, messages: null, lastAt: c.lastAt, last: { direction: c.last.direction, kind: c.last.kind, text: c.last.text, templateName: c.last.templateName || null, status: c.last.status, at: c.last.at }, lead });
+    out.push({ phone: c.phone, name: lead?.buyerName || c.name || null, messages: null, lastAt: c.lastAt, last: { direction: c.last.direction, kind: c.last.kind, text: redactText(c.last.templateName, c.last.text), templateName: c.last.templateName || null, status: c.last.status, at: c.last.at }, lead });
   }
   const seen = new Set(out.map((c) => c.phone));
   for (const g of groups) {
@@ -145,7 +149,7 @@ async function listConversations({ search, limit = 40 } = {}) {
       prisma.whatsAppMessage.findFirst({ where: { phone: g.phone }, orderBy: { at: 'desc' }, select: { direction: true, kind: true, text: true, templateName: true, status: true, at: true } }),
       prisma.lead.findFirst({ where: onlyLive({ buyerPhone: g.phone }), orderBy: { createdAt: 'desc' }, select: { id: true, refCode: true, buyerName: true, status: true, source: true, projectId: true } }),
     ]);
-    out.push({ phone: g.phone, name: lead?.buyerName || null, messages: g._count._all, lastAt: g._max.at, last, lead });
+    out.push({ phone: g.phone, name: lead?.buyerName || null, messages: g._count._all, lastAt: g._max.at, last: redactRow(last), lead });
   }
   out.sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
   return maskedList(out.slice(0, Math.min(limit, 100)));
@@ -177,7 +181,9 @@ async function getThread(phoneDigits, limit = 300) {
     const lead = await prisma.lead.findFirst({ where: onlyLive({ buyerPhone: phone }), orderBy: { createdAt: 'desc' }, select: { id: true, refCode: true, buyerName: true, status: true, source: true, campaign: true, projectId: true, createdAt: true } });
     const messages = live.map((m, i) => {
       const s = byId.get(m.watiMessageId);
-      return { id: s?.id || `live-${i}-${m.watiMessageId || ''}`, direction: m.direction, kind: m.kind, text: m.text || s?.text || null, templateName: s?.templateName || m.templateName || null, mediaUrl: m.mediaUrl, senderName: m.senderName, status: m.status, failureReason: m.failureReason || null, at: m.at, deliveredAt: null, readAt: null, leadId: s?.leadId || null, live: !s };
+      const templateName = s?.templateName || m.templateName || null;
+      // WATI's own copy of a code message carries the code in its text, so it is hidden here too.
+      return { id: s?.id || `live-${i}-${m.watiMessageId || ''}`, direction: m.direction, kind: m.kind, text: redactText(templateName, m.text || s?.text || null), templateName, mediaUrl: m.mediaUrl, senderName: m.senderName, status: m.status, failureReason: m.failureReason || null, at: m.at, deliveredAt: null, readAt: null, leadId: s?.leadId || null, live: !s };
     });
     return { phone, lead, messages, source: 'wati-live' };
   }
@@ -185,7 +191,7 @@ async function getThread(phoneDigits, limit = 300) {
     prisma.whatsAppMessage.findMany({ where: { phone }, orderBy: { at: 'desc' }, take: Math.min(limit, 500), select: { id: true, direction: true, kind: true, text: true, templateName: true, mediaUrl: true, senderName: true, status: true, failureReason: true, at: true, deliveredAt: true, readAt: true, leadId: true } }),
     prisma.lead.findFirst({ where: onlyLive({ buyerPhone: phone }), orderBy: { createdAt: 'desc' }, select: { id: true, refCode: true, buyerName: true, status: true, source: true, campaign: true, projectId: true, createdAt: true } }),
   ]);
-  return { phone, lead, messages: messages.reverse() };
+  return { phone, lead, messages: messages.reverse().map(redactRow) };
 }
 
 /** Everything known about one message: its text, variables, every delivery event in order, the raw payload and the lead it belongs to. */
@@ -194,7 +200,11 @@ async function getMessageDetail(id) {
   if (!msg) return null;
   const log = msg.watiMessageId ? await prisma.watiMessageLog.findFirst({ where: { messageId: msg.watiMessageId } }) : null;
   const lead = msg.leadId ? await prisma.lead.findUnique({ where: { id: msg.leadId }, select: { id: true, refCode: true, buyerName: true, status: true, source: true, campaign: true } }) : null;
-  return { ...msg, log: log && { status: log.status, templateName: log.templateName, parameters: log.parameters, renderedText: log.renderedText, eventHistory: log.eventHistory, latencyMs: log.latencyMs, costPaise: log.costPaise, failureReason: log.failureReason, sentAt: log.sentAt, deliveredAt: log.deliveredAt, readAt: log.readAt, respondedAt: log.respondedAt }, lead };
+  const safeLog = redactRow(log);
+  const safeMsg = redactRow(msg);
+  // The stored webhook payload is shown for debugging; code-looking digits in it are hidden too.
+  if (safeMsg && safeMsg.raw) { try { safeMsg.raw = JSON.parse(maskCodeDigits(JSON.stringify(safeMsg.raw))); } catch { safeMsg.raw = null; } }
+  return { ...safeMsg, log: log && { status: log.status, templateName: log.templateName, parameters: safeLog.parameters, renderedText: safeLog.renderedText, eventHistory: log.eventHistory, latencyMs: log.latencyMs, costPaise: log.costPaise, failureReason: log.failureReason, sentAt: log.sentAt, deliveredAt: log.deliveredAt, readAt: log.readAt, respondedAt: log.respondedAt }, lead };
 }
 
 /** Everything about one delivery-log row (full phone, variables, the message as sent, every status event, cost), with its chat message and lead. */
@@ -204,7 +214,7 @@ async function getLogDetail(id) {
   const thread = log.messageId ? await prisma.whatsAppMessage.findFirst({ where: { watiMessageId: log.messageId } }) : null;
   const leadId = log.leadId || thread?.leadId || null;
   const lead = leadId ? await prisma.lead.findUnique({ where: { id: leadId }, select: { id: true, refCode: true, buyerName: true, status: true, source: true, campaign: true } }) : null;
-  return { ...log, threadMessageId: thread?.id || null, lead };
+  return { ...redactRow(log), threadMessageId: thread?.id || null, lead };
 }
 
 /** Turn one existing chat into a lead, with the buyer's first message and the ad they came from when known. */

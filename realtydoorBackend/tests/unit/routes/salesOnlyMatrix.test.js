@@ -117,6 +117,11 @@ const ALLOWED = [
   'GET /api/admin/leads/pool/my-batch',
   'POST /api/admin/leads/pool/take',
   'POST /api/admin/leads/:id/pool/outcome',
+  // phone calls on the company number (25 Nov 2026)
+  'POST /api/admin/leads/:id/call',
+  'GET /api/admin/leads/:id/calls',
+  'GET /api/admin/calls/missed',
+  'POST /api/admin/calls/:id/called-back',
 ].sort();
 
 describe('isSalesOnly', () => {

@@ -19,6 +19,10 @@ const CHANNEL_FIELD = { EMAIL: 'notifEmail', WHATSAPP: 'notifWhatsapp', PUSH: 'n
 function canSend({ user, channel, category = CATEGORIES.OPERATIONAL }) {
   if (category === CATEGORIES.TRANSACTIONAL) return true;
   if (!user) return true;
+  // Security audit run-2 (28 Nov 2026), users/consent-withdrawal-all-not-enforced: a buyer who withdrew all consent or asked for
+  // deletion gets only transactional and legal notices from here on, whatever their toggles still say. Callers that select only
+  // the toggle fields are still covered, because withdrawConsent (scope ALL) also turns those toggles off.
+  if (user.consentWithdrawnAt || user.deletionRequestedAt || user.deletedAt) return false;
   if (category === CATEGORIES.MARKETING) return user.marketingOptIn === true;
   const field = CHANNEL_FIELD[channel];
   return field ? user[field] !== false : true;

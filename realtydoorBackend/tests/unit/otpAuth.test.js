@@ -204,3 +204,47 @@ describe('helpers', () => {
     for (let i = 0; i < 500; i += 1) expect(otpAuth.generateCode()).toMatch(/^\d{6}$/);
   });
 });
+
+// Security audit run-2 (28 Nov 2026): a second signup request for someone else's number could swap the email and role behind
+// their code. A live SIGNUP code is now bound to the details it was sent for.
+describe('SIGNUP code is bound to its details (audit run-2)', () => {
+  const otp = require('../../src/lib/otpAuth');
+  const phone = '+919000000001';
+  const owner = { name: 'Owner', email: 'owner@example.test', role: 'USER' };
+  const other = { name: 'Other', email: 'other-caller@example.test', role: 'PARTNER' };
+  const later = (ms) => { const real = Date.now; Date.now = () => real() + ms; return () => { Date.now = real; }; };
+
+  beforeEach(() => mockTable.clear());
+
+  test('a resend with different details while the code is live is refused and sends nothing', async () => {
+    const { sendPhoneVerificationOtp } = require('../../src/lib/wati');
+    await otp.createAndSendOtp({ phone, purpose: 'SIGNUP', payload: owner });
+    sendPhoneVerificationOtp.mockClear();
+    const row = [...mockTable.values()][0];
+    row.lastSentAt = new Date(Date.now() - 31 * 1000); // past the resend cooldown
+    await expect(otp.createAndSendOtp({ phone, purpose: 'SIGNUP', payload: other })).rejects.toMatchObject({ statusCode: 409, data: { code: 'SIGNUP_IN_PROGRESS' } });
+    expect(sendPhoneVerificationOtp).not.toHaveBeenCalled();
+    expect([...mockTable.values()][0].payload).toEqual(owner);
+  });
+
+  test('the same person resending with the same details still gets a new code', async () => {
+    await otp.createAndSendOtp({ phone, purpose: 'SIGNUP', payload: owner });
+    [...mockTable.values()][0].lastSentAt = new Date(Date.now() - 31 * 1000);
+    await expect(otp.createAndSendOtp({ phone, purpose: 'SIGNUP', payload: { ...owner, email: 'OWNER@example.test ' } })).resolves.toBeDefined();
+  });
+
+  test('once the code has expired, new details are accepted', async () => {
+    await otp.createAndSendOtp({ phone, purpose: 'SIGNUP', payload: owner });
+    const row = [...mockTable.values()][0];
+    row.lastSentAt = new Date(Date.now() - 11 * 60 * 1000);
+    row.expiresAt = new Date(Date.now() - 60 * 1000);
+    await expect(otp.createAndSendOtp({ phone, purpose: 'SIGNUP', payload: other })).resolves.toBeDefined();
+    expect([...mockTable.values()][0].payload).toEqual(other);
+  });
+
+  test('sameSignupDetails compares email without case and treats a missing role as USER', () => {
+    expect(otp.sameSignupDetails({ name: 'A', email: 'a@x.test' }, { name: 'A', email: 'A@X.test', role: 'USER' })).toBe(true);
+    expect(otp.sameSignupDetails({ name: 'A', email: 'a@x.test', role: 'USER' }, { name: 'A', email: 'a@x.test', role: 'PARTNER' })).toBe(false);
+  });
+});
+

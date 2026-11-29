@@ -1,7 +1,7 @@
 const cron = require('node-cron');
 const prisma = require('../lib/prisma');
 const logger = require('../lib/logger');
-const { hasMoneyInFlight, anonymizeUser } = require('../lib/accountDeletion');
+const { hasMoneyInFlight, anonymizeUser, eraseDocumentVault } = require('../lib/accountDeletion');
 const { createPrivacyAuditLog } = require('../lib/privacyAuditLog');
 const { returnPartnerLeadsToPool } = require('../lib/partnerHandover');
 
@@ -51,8 +51,12 @@ async function runOnce() {
       const who = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
       if (who?.role === 'PARTNER') await returnPartnerLeadsToPool(userId, null, null, 'account deleted');
 
+      // Uploaded documents go first (audit run-2): if a file cannot be deleted this throws, the account is not anonymised yet,
+      // and tomorrow's run tries again, so a "completed" deletion never leaves the documents behind.
+      const vault = await eraseDocumentVault(userId);
       await anonymizeUser(userId);
       await createPrivacyAuditLog({ userId, action: 'DELETION_COMPLETED' });
+      logger.info('[ProcessAccountDeletions] Documents erased', { userId, ...vault });
       anonymized += 1;
     } catch (err) {
       logger.error('[ProcessAccountDeletions] Failed for user', { userId, error: err.message, stack: err.stack });

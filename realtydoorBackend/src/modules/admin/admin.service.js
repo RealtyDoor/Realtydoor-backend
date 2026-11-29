@@ -106,7 +106,17 @@ async function getLeadById(leadId, user = null) {
   const scope = user ? leadSalesRules.leadScope(user) : {};
   if (!lead || (scope.ownerStaffId && lead.ownerStaffId !== scope.ownerStaffId)) throw new ApiError(404, 'Lead not found');
   const owner = lead.ownerStaffId ? await prisma.user.findUnique({ where: { id: lead.ownerStaffId }, select: { name: true, email: true } }) : null;
-  return { ...flattenBuyerInquiryCount(lead), ownerStaffName: owner ? (owner.name || owner.email) : null };
+  return withVisitCodeFor({ ...flattenBuyerInquiryCount(lead), ownerStaffName: owner ? (owner.name || owner.email) : null }, user);
+}
+
+// Security audit run-2 (fix review, 29 Nov 2026). The live site-visit code proves the buyer met the partner, so limited staff (a BDE,
+// a leads or support desk) must not be able to read it and pass it on. Only an unrestricted admin sees it on the lead page; the list
+// never carries it. visitCodeHidden tells the page why it is missing.
+function isUnrestrictedStaff(u) { return !!u && u.role === 'ADMIN' && (u.staffRole == null || u.staffRole === 'SUPER_ADMIN'); }
+function withVisitCodeFor(lead, user) {
+  if (!lead || !lead.siteVisitOTP || !user || isUnrestrictedStaff(user)) return lead;
+  const { siteVisitOTP, ...rest } = lead;
+  return { ...rest, siteVisitOTP: null, visitCodeHidden: true };
 }
 
 async function getAllLeads(filters, skip, limit, user = null) {
@@ -135,7 +145,8 @@ async function getAllLeads(filters, skip, limit, user = null) {
   // The partner-added review queue shows, per lead, whether the partner would be credited (one mobile number is one buyer).
   const ownerNames = await leadSales.nameMap(data.map((l) => l.ownerStaffId));
   const rows = await Promise.all(data.map(async (lead) => {
-    const row = { ...flattenBuyerInquiryCount(lead), ownerStaffName: ownerNames[lead.ownerStaffId] || null };
+    const { siteVisitOTP: _visitCode, ...listLead } = lead; // the list never carries the live visit code (audit run-2)
+    const row = { ...flattenBuyerInquiryCount(listLead), ownerStaffName: ownerNames[lead.ownerStaffId] || null };
     if (lead.status !== 'AWAITING_ADMIN' || !lead.addedByPartnerId) return row;
     const ownership = await evaluateBuyerOwnership(lead.buyerPhone, lead.addedByPartnerId, { excludeLeadId: lead.id, before: lead.createdAt });
     return { ...row, ownership: { ...ownership, note: OWNERSHIP_TEXT[ownership.reason] } };
@@ -2004,7 +2015,7 @@ async function listStaff(skip, limit) {
     prisma.user.findMany({
       where, skip, take: limit, orderBy: { createdAt: 'asc' },
       select: {
-        id: true, name: true, email: true, phone: true,
+        id: true, name: true, email: true, phone: true, callPhone: true,
         staffRole: true, adminPermissions: true, isSuspended: true, createdAt: true,
       },
     }),
@@ -2751,16 +2762,25 @@ async function adminListDocuments(filters, skip, limit) {
   ]);
   const userIds = [...new Set(docs.map((d) => d.userId))];
   const users = userIds.length
-    ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, email: true, phone: true } })
+    ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, email: true, phone: true, deletedAt: true } })
     : [];
-  const byId = new Map(users.map((u) => [u.id, { name: u.name, email: u.email, phone: u.phone }]));
-  const data = docs.map((d) => ({ ...d, user: byId.get(d.userId) ?? null }));
+  const byId = new Map(users.map((u) => [u.id, u]));
+  // Security audit run-2: a deleted account's documents are never opened again from here. Its file link is withheld (a document
+  // kept for a loan record is still reached through that loan), and an owner row that is gone altogether is treated the same way.
+  const data = docs.map((d) => {
+    const u = byId.get(d.userId);
+    const ownerGone = !u || !!u.deletedAt;
+    return { ...d, ...(ownerGone && { fileUrl: null, ownerDeleted: true }), user: u ? { name: u.name, email: u.email, phone: u.phone } : null };
+  });
   return { data, total };
 }
 
 async function adminVerifyDocument(docId, action, note, adminId) {
   const doc = await prisma.userDocument.findUnique({ where: { id: docId } });
   if (!doc) throw new ApiError(404, 'Document not found');
+  // Security audit run-2 (fix review): a deleted account's documents are not reviewed and their file link is never handed out here.
+  const owner = await prisma.user.findUnique({ where: { id: doc.userId }, select: { deletedAt: true } });
+  if (!owner || owner.deletedAt) throw new ApiError(409, 'This account has been deleted, so its documents can no longer be reviewed.', { code: 'OWNER_DELETED' });
   if (doc.status === 'APPROVED') throw new ApiError(409, 'Document is already approved');
 
   const isApprove = action === 'APPROVE';

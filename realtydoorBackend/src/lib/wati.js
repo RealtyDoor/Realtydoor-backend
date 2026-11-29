@@ -2,6 +2,7 @@ const axios = require('axios');
 const logger = require('./logger');
 const prisma = require('./prisma');
 const { canSend, CATEGORIES } = require('./notificationGate');
+const { redactParamList } = require('./codeTemplates');
 
 const client = axios.create({
   baseURL: process.env.WATI_API_ENDPOINT,
@@ -41,7 +42,9 @@ async function renderTemplate(templateName, parameters = []) {
 
 async function logSend(fields) {
   try {
-    const { parameters, ...rest } = fields;
+    const { parameters: rawParameters, ...rest } = fields;
+    // One-time codes are never stored (lib/codeTemplates.js): the log and the chat thread keep a marker instead of the code.
+    const parameters = redactParamList(fields.templateName, rawParameters);
     const renderedText = parameters ? await renderTemplate(fields.templateName, parameters) : null;
     const row = await prisma.watiMessageLog.create({
       data: {
@@ -287,7 +290,7 @@ async function notifyUser(userId, templateName, parameters, context = {}) {
     if (!LIVE_TEMPLATES.has(templateName)) return null;
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { name: true, phone: true, notifWhatsapp: true, marketingOptIn: true },
+      select: { name: true, phone: true, notifWhatsapp: true, marketingOptIn: true, consentWithdrawnAt: true, deletionRequestedAt: true, deletedAt: true }, // consent and deletion state: canSend refuses non-transactional sends (security audit run-2)
     });
     if (!user?.phone) return null;
     return await sendTemplateMessage(

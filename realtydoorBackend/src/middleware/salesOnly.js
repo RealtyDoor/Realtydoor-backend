@@ -17,6 +17,11 @@ const ALLOWED = [
   ['GET', /^\/leads\/pool\/my-batch\/?$/],
   ['POST', /^\/leads\/pool\/take\/?$/],
   ['POST', new RegExp(`^/leads/${ID}/pool/outcome/?$`, 'i')],
+  // Phone calls on the company number: start a call from a lead, and see its calls (modules/telephony).
+  ['POST', new RegExp(`^/leads/${ID}/call/?$`, 'i')],
+  ['GET', new RegExp(`^/leads/${ID}/calls/?$`, 'i')],
+  ['GET', /^\/calls\/missed\/?$/],
+  ['POST', new RegExp(`^/calls/${ID}/called-back/?$`, 'i')],
 ];
 
 function restrictSalesOnly(req, res, next) {

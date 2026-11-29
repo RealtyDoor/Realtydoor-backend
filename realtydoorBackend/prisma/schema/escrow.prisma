@@ -24,6 +24,9 @@ model EscrowTransaction {
   // not double count); REFUNDED is only set once this equals the amount.
   refundedAmountPaise Int?      @default(0)
   refundIds           String[]
+  // Security audit run-2: a partial or remaining refund sent to Razorpay whose answer was lost. Its amount is already in
+  // refundedAmountPaise; the refund.created webhook then records the id without adding the amount a second time.
+  unconfirmedRefundPaise Int?
 
   // R31 — a RazorpayX payout settles asynchronously after creation, so its
   // id alone (above) doesn't say whether the money actually landed. Status

@@ -1,4 +1,12 @@
 const { z } = require('zod');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. The three approval
+// links are typed in, and every answer signs private file links, so a private link pasted here became a fresh signed link. A new
+// project refuses one. An edit drops one instead (the stored link stays): projects made from an onboarding request already hold
+// private links to their copied papers, and the edit form sends every field back, so refusing would block every edit of them.
+const DOC_LINK_FIELDS = ['approvedPlanUrl', 'commencementCertificateUrl', 'landTitleDocUrl'];
+const docLink = z.string().url().refine((v) => !isPrivateFileLink(v), { message: PRIVATE_LINK_MESSAGE });
 
 const createProjectSchema = z.object({
   title: z.string().min(5).max(200),
@@ -11,15 +19,21 @@ const createProjectSchema = z.object({
   latitude: z.number().optional(),
   longitude: z.number().optional(),
   reraProjectNumber: z.string().max(100).optional(),
-  approvedPlanUrl: z.string().url().optional(),
-  commencementCertificateUrl: z.string().url().optional(),
-  landTitleDocUrl: z.string().url().optional(),
+  approvedPlanUrl: docLink.optional(),
+  commencementCertificateUrl: docLink.optional(),
+  landTitleDocUrl: docLink.optional(),
   designatedAccountBankName: z.string().max(100).optional(),
   designatedAccountNumber: z.string().max(30).optional(),
   designatedAccountIfsc: z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Invalid IFSC code').optional(),
 });
 
-const updateProjectSchema = createProjectSchema.partial().refine(
+const dropPrivateDocLinks = (body) => {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const out = { ...body };
+  for (const k of DOC_LINK_FIELDS) if (isPrivateFileLink(out[k])) delete out[k];
+  return out;
+};
+const updateProjectSchema = z.preprocess(dropPrivateDocLinks, createProjectSchema.partial()).refine(
   (d) => Object.keys(d).length > 0,
   { message: 'At least one field must be provided' },
 );

@@ -5,7 +5,7 @@ jest.mock('../../src/lib/prisma', () => ({
   lead: { findUnique: jest.fn() },
   user: { findUnique: jest.fn() },
 }));
-jest.mock('../../src/lib/razorpay', () => ({
+jest.mock('../../src/lib/razorpay', () => ({ findRecentRefund: jest.fn(),
   createPayoutContact: jest.fn(), createPayoutFundAccount: jest.fn(), createPayout: jest.fn(), validateFundAccountOrWarn: jest.fn(), refundPayment: jest.fn(), rawGet: jest.fn(),
 }));
 jest.mock('../../src/lib/auditLog', () => ({ createAuditLog: jest.fn().mockResolvedValue() }));
@@ -90,7 +90,11 @@ describe('retryPayout', () => {
     expect(fa).toBe('fa1'); expect(paise).toBe(4_900_000);
     expect(ref.length).toBeLessThanOrEqual(40);
     expect(key).toContain(':3'); // attempt 3
-    expect(out).toMatchObject({ status: 'RELEASED', razorpayPayoutId: 'pout_new' });
+    // The final write is guarded on this retry's claim (audit run-2), so it is an updateMany.
+    const finalWrite = prisma.escrowTransaction.updateMany.mock.calls.at(-1)[0];
+    expect(finalWrite.where).toMatchObject({ id: 'e1', status: 'HELD_PAYOUT_FAILED', payoutAttempt: 3 });
+    expect(finalWrite.data).toMatchObject({ status: 'RELEASED', razorpayPayoutId: 'pout_new' });
+    expect(out).toBeDefined();
   });
   test('the partner leg uses the partner\'s verified payout account only', async () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(failed({ razorpayPayoutId: null, razorpayPartnerPayoutId: 'pout_p' }));
@@ -214,8 +218,16 @@ describe('refundRemaining', () => {
   test('another Razorpay failure keeps its own text and code', async () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(failed());
     live('failed');
-    rz.refundPayment.mockRejectedValue({ statusCode: 500, error: { description: 'Gateway down' } });
+    rz.refundPayment.mockRejectedValue({ statusCode: 400, error: { description: 'Gateway down' } });
     await expect(svc.refundRemaining('e1', 'note', 'a1', 'ip')).rejects.toMatchObject({ message: expect.stringContaining('Gateway down'), data: { code: 'RAZORPAY_ERROR' } });
+  });
+  test('NO ANSWER from Razorpay keeps the escrow REFUNDED (no retry or resolve can pay it out) and tells admins (audit run-2)', async () => {
+    prisma.escrowTransaction.findUnique.mockResolvedValue(failed());
+    live('failed');
+    rz.refundPayment.mockRejectedValue({ statusCode: 500, error: { description: 'Gateway down' } });
+    rz.findRecentRefund.mockResolvedValue(null);
+    await expect(svc.refundRemaining('e1', 'note', 'a1', 'ip')).rejects.toMatchObject({ statusCode: 502, data: { code: 'REFUND_UNCONFIRMED' } });
+    expect(prisma.escrowTransaction.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'HELD_PAYOUT_FAILED' }) }));
   });
   test('a failed refund is written to the audit trail with Razorpay\'s own words, who tried and how much', async () => {
     const { createAuditLog } = require('../../src/lib/auditLog');

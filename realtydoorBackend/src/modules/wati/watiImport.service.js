@@ -3,6 +3,7 @@ const prisma = require('../../lib/prisma');
 const logger = require('../../lib/logger');
 const { onlyLive } = require('../../lib/poolLeads');
 const ApiError = require('../../utils/ApiError');
+const { maskCodeDigits } = require('../../lib/codeTemplates');
 
 // Copies the conversations that already exist in WATI into our chat threads (WhatsAppMessage). WATI lists contacts newest first, so an import
 // starts with the recent ones and goes back as far as the date given. It is safe to run again: a message already copied is skipped.
@@ -39,7 +40,8 @@ const KIND_BY_TYPE = { text: 'TEXT', image: 'IMAGE', video: 'VIDEO', audio: 'AUD
 /** One WATI message item as one chat row, or null for the ones that are not messages (ticket events such as assignments). */
 function toRow(item, phone, leadId) {
   if (!item || item.eventType === 'ticket') return null;
-  const text = String(item.text || item.finalText || '').trim();
+  // A code message in WATI's history is stored with the code hidden (lib/codeTemplates.js).
+  const text = maskCodeDigits(String(item.text || item.finalText || '').trim());
   const typeWord = String(item.type ?? '').toLowerCase();
   const kind = item.eventType === 'broadcastMessage' ? 'TEMPLATE' : (KIND_BY_TYPE[typeWord] || (typeWord && typeWord !== 'text' && !/^\d+$/.test(typeWord) ? 'OTHER' : 'TEXT'));
   const mediaUrl = item.data && /^https?:/.test(String(item.data)) ? String(item.data) : null;

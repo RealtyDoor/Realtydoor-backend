@@ -1,11 +1,14 @@
 const { z } = require('zod');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+// A private file link typed into a profile field would come back freshly signed in the response (security audit run-2).
+const notPrivate = (schema) => schema.refine((v) => !isPrivateFileLink(v), { message: PRIVATE_LINK_MESSAGE });
 
 const updateProfileSchema = z.object({
   name:            z.string().min(2).max(100).optional(),
   companyName:     z.string().min(2).max(200).optional(),
-  bio:             z.string().max(1000).optional(),
-  websiteUrl:      z.string().url('Invalid URL').optional().or(z.literal('')),
-  profileImageUrl: z.string().url('Invalid URL').optional(),
+  bio:             notPrivate(z.string().max(1000)).optional(),
+  websiteUrl:      notPrivate(z.string().url('Invalid URL')).optional().or(z.literal('')),
+  profileImageUrl: notPrivate(z.string().url('Invalid URL')).optional(),
   partnerSubType:  z.enum(['AGENT', 'BUILDER', 'ADVISOR', 'OWNER']).optional(), // was any string: an unknown value reached Prisma as a 500
   // B1.6 / B1.8 / admin 3.2-3.3 — structured instead of "read it off the
   // uploaded KYC PDF". panNumber (money model Rev 3: PAN is required for
@@ -17,7 +20,7 @@ const updateProfileSchema = z.object({
   // Audit Nov 2026 (P7): a real GSTIN, or empty to clear it.
   gstin:           z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z]{1}[A-Z\d]{1}Z[A-Z\d]{1}$/, 'Invalid GSTIN format').optional().or(z.literal('')),
   coverageAreas:   z.array(z.string().min(1).max(100)).max(50).optional(),
-  address:         z.string().max(500).optional(),
+  address:         notPrivate(z.string().max(500)).optional(),
 }).refine(
   (data) => Object.keys(data).length > 0,
   { message: 'At least one field must be provided' }

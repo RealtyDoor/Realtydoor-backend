@@ -2,7 +2,7 @@ const prisma = require('../../lib/prisma');
 const escrowTotals = require('../../lib/escrowTotals');
 const ApiError = require('../../utils/ApiError');
 const { PAYABLE_PARTNER_SELECT, partnerPayoutBlocker } = require('../../lib/partnerStanding');
-const { razorpay, createEscrowOrder, createPayoutContact, createPayoutFundAccount, createPayout, validateFundAccountOrWarn, refundPayment, findPayoutByReference } = require('../../lib/razorpay');
+const { razorpay, createEscrowOrder, createPayoutContact, createPayoutFundAccount, createPayout, validateFundAccountOrWarn, refundPayment, findRecentRefund, findPayoutByReference } = require('../../lib/razorpay');
 const { createAuditLog } = require('../../lib/auditLog');
 const { createNotification, notifyAdmins } = require('../../lib/notifications');
 const { notifyUser } = require('../../lib/wati');
@@ -17,7 +17,7 @@ const money = require('../../lib/moneyModel');
 const { getMoneySettings } = require('../money/moneyConfig');
 const ledger = require('../money/ledger.service');
 const partnerTax = require('../money/partnerTax.service');
-const { razorpayErrorText, isClearRefusal, isLowBalance, refundFailure, recordRefundFailure } = require('../../lib/refundFailure');
+const { razorpayErrorText, isClearRefusal, isLowBalance, refundFailure, recordRefundFailure, recordRefundUnconfirmed, refundUnconfirmed } = require('../../lib/refundFailure');
 
 const DEFAULT_MIN_ESCROW_AMOUNT = 50000;
 const DEFAULT_MAX_ESCROW_PCT = 10;
@@ -407,22 +407,41 @@ async function refundDuplicatePayment(escrow, razorpayPaymentId) {
     });
     if (claim.count === 0) return; // another delivery already handled it
     let refundResult;
+    const claimedAt = Date.now();
     try {
       refundResult = await refundPayment(razorpayPaymentId, paise);
     } catch (err) {
-      await prisma.escrowTransaction.updateMany({
-        where: { razorpayOrderId: escrow.razorpayOrderId, status: 'REFUNDED', refundReason: 'DUPLICATE_PAYMENT' },
-        data: { status: escrow.status, refundedAmountPaise: 0, refundedAt: null, refundReason: null },
-      });
-      logger.error('[Escrow] Refund of a duplicate payment failed', { escrowId: escrow.id, razorpayPaymentId, statusCode: err?.statusCode, razorpayError: err?.error || err?.message });
-      await notifyAdmins({
-        title: 'Duplicate payment: refund by hand',
-        message: isLowBalance(err)
-          ? `The buyer paid twice for one deal and the automatic refund of ₹${money.toRupees(paise).toLocaleString('en-IN')} (payment ${razorpayPaymentId}) failed because the Razorpay payments balance is too low (Razorpay said: ${razorpayErrorText(err)}). Top up the balance, then refund it by hand in Razorpay.`
-          : `The buyer paid twice for one deal and Razorpay refused the automatic refund of ₹${money.toRupees(paise).toLocaleString('en-IN')} (payment ${razorpayPaymentId}): ${razorpayErrorText(err)}. Refund it by hand in Razorpay.`,
-        type: 'ESCROW_REFUNDED', linkUrl: '/admin/escrow',
-      }).catch(() => {});
-      return;
+      // Security audit run-2 (fix review): same rule as refund(). Without a clear "no" the refund may exist, so the claim is kept
+      // (the row stays REFUNDED, and the refund.created webhook records the id) and admins are told to check, never to refund again.
+      if (!isClearRefusal(err)) {
+        const found = await findLostRefund({ ...escrow, razorpayPaymentId }, paise, claimedAt);
+        if (found) {
+          refundResult = found;
+        } else {
+          logger.error('[Escrow] Refund of a duplicate payment got no answer from Razorpay', { escrowId: escrow.id, razorpayPaymentId, error: razorpayErrorText(err) });
+          await notifyAdmins({
+            title: 'Duplicate payment: refund not confirmed',
+            message: `The buyer paid twice for one deal. The automatic refund of ₹${money.toRupees(paise).toLocaleString('en-IN')} (payment ${razorpayPaymentId}) got no answer from Razorpay, so it may or may not have gone through. Check this payment in Razorpay before refunding anything by hand.`,
+            type: 'ESCROW_REFUNDED', linkUrl: '/admin/escrow',
+          }).catch(() => {});
+          return;
+        }
+      } else {
+        // A clear refusal (4xx): no refund exists, so the escrow goes back to how it was and admins refund by hand.
+        await prisma.escrowTransaction.updateMany({
+          where: { razorpayOrderId: escrow.razorpayOrderId, status: 'REFUNDED', refundReason: 'DUPLICATE_PAYMENT' },
+          data: { status: escrow.status, refundedAmountPaise: 0, refundedAt: null, refundReason: null },
+        });
+        logger.error('[Escrow] Refund of a duplicate payment failed', { escrowId: escrow.id, razorpayPaymentId, statusCode: err?.statusCode, razorpayError: err?.error || err?.message });
+        await notifyAdmins({
+          title: 'Duplicate payment: refund by hand',
+          message: isLowBalance(err)
+            ? `The buyer paid twice for one deal and the automatic refund of ₹${money.toRupees(paise).toLocaleString('en-IN')} (payment ${razorpayPaymentId}) failed because the Razorpay payments balance is too low (Razorpay said: ${razorpayErrorText(err)}). Top up the balance, then refund it by hand in Razorpay.`
+            : `The buyer paid twice for one deal and Razorpay refused the automatic refund of ₹${money.toRupees(paise).toLocaleString('en-IN')} (payment ${razorpayPaymentId}): ${razorpayErrorText(err)}. Refund it by hand in Razorpay.`,
+          type: 'ESCROW_REFUNDED', linkUrl: '/admin/escrow',
+        }).catch(() => {});
+        return;
+      }
     }
     await prisma.escrowTransaction.updateMany({ where: { razorpayOrderId: escrow.razorpayOrderId }, data: { razorpayRefundId: refundResult.id, refundIds: { push: refundResult.id } } });
     const updated = { ...escrow, razorpayPaymentId, status: 'REFUNDED' };
@@ -1482,6 +1501,17 @@ async function payDeferredPartnerCommission(escrowId, adminId, ip) {
 //   SELLER_BACKOUT / LISTING_WRONG / OUR_FAULT -> token + processing fee, no charge
 //   ADMIN_TOKEN_ONLY (default for the admin button, as before) -> the token
 // opts.reason picks the rule; opts.dryRun returns the quote without moving money.
+// After a refund call with no clear answer: was the refund made anyway? Returns Razorpay's refund, or null when none is listed
+// or Razorpay cannot be asked (the caller then keeps the escrow non-releasable and tells the admins).
+async function findLostRefund(escrow, amountPaise, sinceMs) {
+  try {
+    return await findRecentRefund(escrow.razorpayPaymentId, amountPaise, sinceMs, escrow.refundIds || []);
+  } catch (lookupErr) {
+    logger.warn('[escrow] Could not look up a refund after Razorpay gave no answer', { escrowId: escrow.id, error: lookupErr?.message });
+    return null;
+  }
+}
+
 async function refund(escrowId, adminId, ip, opts = {}) {
   const reason = opts.reason ?? 'ADMIN_TOKEN_ONLY';
   const escrow = await prisma.escrowTransaction.findUnique({ where: { id: escrowId } });
@@ -1531,20 +1561,39 @@ async function refund(escrowId, adminId, ip, opts = {}) {
   if (claim.count === 0) throw new ApiError(400, 'This escrow was already released or refunded');
 
   const amountInPaise = quote.refundPaise;
+  const claimedAt = Date.now();
   let refundResult;
   try {
     refundResult = await refundPayment(escrow.razorpayPaymentId, amountInPaise);
   } catch (err) {
-    await prisma.escrowTransaction.update({
-      where: { id: escrowId },
-      data: { status: 'HELD', refundedAt: null },
-    });
-    // BE-16 — Razorpay throws a plain {statusCode, error} object, not an ApiError.
-    // The friendly text can be a bare "invalid request sent"; Razorpay's own code, description, field and reason are logged and kept in the
-    // audit trail for whoever debugs it. A buyer's cancel and the automatic refund job have no admin on screen, so admins are told.
-    const actorRole = opts.actorType === 'BUYER' ? 'USER' : (opts.actorType || 'ADMIN');
-    await recordRefundFailure({ escrowId, actorId: adminId, actorRole, ip, amountPaise: amountInPaise, paymentId: escrow.razorpayPaymentId, route: 'refund', err });
-    throw refundFailure(err, { forBuyer: actorRole === 'USER' });
+    // Security audit run-2 (28 Nov 2026). Only a clear "no" from Razorpay (4xx) means no refund exists. Any other failure may
+    // hide a refund that was made, so the escrow is never put back to HELD for it (that let the token be released as well).
+    if (!isClearRefusal(err)) {
+      const found = await findLostRefund(escrow, amountInPaise, claimedAt);
+      if (found) {
+        refundResult = found;
+      } else {
+        const actorRole = opts.actorType === 'BUYER' ? 'USER' : (opts.actorType || 'ADMIN');
+        await prisma.escrowTransaction.updateMany({
+          where: { id: escrowId, status: 'REFUNDED' },
+          data: { refundReason: reason, cancellationChargePaise: quote.cancellationChargePaise || null },
+        });
+        await recordRefundUnconfirmed({ escrowId, actorId: adminId, actorRole, ip, amountPaise: amountInPaise, paymentId: escrow.razorpayPaymentId, route: 'refund', err });
+        throw refundUnconfirmed({ forBuyer: actorRole === 'USER' });
+      }
+    } else {
+      // Razorpay refused (4xx): no refund exists, so the token is held again and can be refunded later.
+      await prisma.escrowTransaction.updateMany({
+        where: { id: escrowId, status: 'REFUNDED', refundIds: { isEmpty: true } },
+        data: { status: 'HELD', refundedAt: null },
+      });
+      // BE-16 — Razorpay throws a plain {statusCode, error} object, not an ApiError.
+      // The friendly text can be a bare "invalid request sent"; Razorpay's own code, description, field and reason are logged and kept in the
+      // audit trail for whoever debugs it. A buyer's cancel and the automatic refund job have no admin on screen, so admins are told.
+      const actorRole = opts.actorType === 'BUYER' ? 'USER' : (opts.actorType || 'ADMIN');
+      await recordRefundFailure({ escrowId, actorId: adminId, actorRole, ip, amountPaise: amountInPaise, paymentId: escrow.razorpayPaymentId, route: 'refund', err });
+      throw refundFailure(err, { forBuyer: actorRole === 'USER' });
+    }
   }
 
   // M1 fix — refundedAmountPaise/refundIds must be set here, not left for
@@ -1556,12 +1605,17 @@ async function refund(escrowId, adminId, ip, opts = {}) {
   // into refundIds here means the webhook's own dedup check
   // (!escrow.refundIds.includes(refundId)) now recognizes it immediately
   // and skips reprocessing entirely — never reaching that branch at all.
+  // The webhook can record this same refund first (it does once the app's call is no longer in flight), so the id is pushed
+  // only if it is not there yet.
+  await prisma.escrowTransaction.updateMany({
+    where: { id: escrowId, NOT: { refundIds: { has: refundResult.id } } },
+    data: { refundIds: { push: refundResult.id } },
+  });
   const updated = await prisma.escrowTransaction.update({
     where: { id: escrowId },
     data: {
       razorpayRefundId: refundResult.id,
       refundedAmountPaise: amountInPaise,
-      refundIds: { push: refundResult.id },
       refundReason: reason,
       cancellationChargePaise: quote.cancellationChargePaise || null,
     },
@@ -1683,16 +1737,30 @@ async function refundPartial(escrowId, adminId, ip, { amountPaise, reason } = {}
   });
   if (claim.count === 0) throw new ApiError(409, 'This escrow was just changed by someone else. Reload and check it before refunding again.', { code: 'ESCROW_CHANGED' });
 
+  const claimedAt = Date.now();
   let refundResult;
   try {
     refundResult = await refundPayment(escrow.razorpayPaymentId, amountPaise);
   } catch (err) {
-    await prisma.escrowTransaction.updateMany({
-      where: { id: escrowId, refundedAmountPaise: totalPaise },
-      data: { status: escrow.status, refundedAmountPaise: alreadyPaise, refundedAt: null },
-    });
-    await recordRefundFailure({ escrowId, actorId: adminId, actorRole: 'ADMIN', ip, amountPaise, paymentId: escrow.razorpayPaymentId, route: 'refund-partial', err });
-    throw refundFailure(err);
+    // Same rule as refund(): only a clear "no" (4xx) undoes the reservation. Otherwise the refund may exist, so the reserved
+    // total stays (the escrow cannot be released for money that may have gone back to the buyer) and admins check it.
+    if (!isClearRefusal(err)) {
+      const found = await findLostRefund(escrow, amountPaise, claimedAt);
+      if (!found) {
+        // The reserved total already counts this amount: mark it so the webhook records the refund id without counting it again.
+        await prisma.escrowTransaction.updateMany({ where: { id: escrowId, refundedAmountPaise: totalPaise }, data: { unconfirmedRefundPaise: amountPaise } });
+        await recordRefundUnconfirmed({ escrowId, actorId: adminId, actorRole: 'ADMIN', ip, amountPaise, paymentId: escrow.razorpayPaymentId, route: 'refund-partial', err });
+        throw refundUnconfirmed();
+      }
+      refundResult = found;
+    } else {
+      await prisma.escrowTransaction.updateMany({
+        where: { id: escrowId, refundedAmountPaise: totalPaise },
+        data: { status: escrow.status, refundedAmountPaise: alreadyPaise, refundedAt: null },
+      });
+      await recordRefundFailure({ escrowId, actorId: adminId, actorRole: 'ADMIN', ip, amountPaise, paymentId: escrow.razorpayPaymentId, route: 'refund-partial', err });
+      throw refundFailure(err);
+    }
   }
 
   // Record the refund id so the refund.created webhook skips it. If the webhook already counted this refund (it beat us

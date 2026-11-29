@@ -61,6 +61,17 @@ function devExposeEnabled() {
   return process.env.NODE_ENV !== 'production' && process.env.DEV_EXPOSE_OTP === 'true';
 }
 
+// The details a SIGNUP code is bound to. Compared case-insensitively for email, exactly for the rest.
+function sameSignupDetails(a = {}, b = {}) {
+  const norm = (p) => ({
+    name: String(p.name || '').trim(),
+    email: String(p.email || '').trim().toLowerCase(),
+    role: p.role === 'PARTNER' ? 'PARTNER' : 'USER',
+  });
+  const x = norm(a); const y = norm(b);
+  return x.name === y.name && x.email === y.email && x.role === y.role;
+}
+
 // Creates (or resends into) the (phone, purpose) OTP row, enforcing the resend
 // cooldown and hourly send cap, then dispatches it via WhatsApp.
 async function createAndSendOtp({ phone, purpose, payload = null }) {
@@ -73,6 +84,14 @@ async function createAndSendOtp({ phone, purpose, payload = null }) {
     }
     if (now - new Date(existing.lastSentAt).getTime() < RESEND_COOLDOWN_MS) {
       throw new ApiError(429, 'Please wait before requesting another code.', { code: 'OTP_RESEND_COOLDOWN' });
+    }
+
+    // Security audit run-2 (28 Nov 2026, otpAuth.createAndSendOtp:signup-payload-overwrite-on-resend). A SIGNUP row holds the
+    // details (name, email, role) its code will create the account with. A resend used to replace them, so anyone who knew a
+    // number could swap their own email onto someone else's signup. While a signup code is live, only a resend with the same
+    // details is sent; different details wait until it expires.
+    if (purpose === 'SIGNUP' && payload && existing.payload && existing.expiresAt > now && !sameSignupDetails(existing.payload, payload)) {
+      throw new ApiError(409, 'A signup for this number is already in progress. Use the code already sent, or try again in 10 minutes.', { code: 'SIGNUP_IN_PROGRESS' });
     }
 
     const withinWindow = now - new Date(existing.lastSentAt).getTime() < SEND_WINDOW_MS;
@@ -172,4 +191,4 @@ async function verifyOtp({ phone, purpose, code }) {
   return { payload: row.payload };
 }
 
-module.exports = { createAndSendOtp, verifyOtp, generateCode, hashCode, codeMatches };
+module.exports = { createAndSendOtp, verifyOtp, generateCode, hashCode, codeMatches, sameSignupDetails };

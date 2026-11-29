@@ -31,6 +31,7 @@ const JOB_MODULES = [
   './visitReminder',
   './staffDigest',
   './leadHygiene',
+  './callCatchUp',
 ];
 
 function shouldRunJobs(env = process.env) {

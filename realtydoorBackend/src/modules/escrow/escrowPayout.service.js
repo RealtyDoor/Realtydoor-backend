@@ -10,13 +10,15 @@ const ApiError = require('../../utils/ApiError');
 const { PAYABLE_PARTNER_SELECT, partnerPayoutBlocker } = require('../../lib/partnerStanding');
 const {
   createPayoutContact, createPayoutFundAccount, createPayout,
-  validateFundAccountOrWarn, refundPayment, rawGet, findPayoutByReference,
+  validateFundAccountOrWarn, refundPayment, findRecentRefund, rawGet, findPayoutByReference,
 } = require('../../lib/razorpay');
 const ledger = require('../money/ledger.service');
 const { createNotification } = require('../../lib/notifications');
 const { createAuditLog } = require('../../lib/auditLog');
 const logger = require('../../lib/logger');
-const { refundFailure, recordRefundFailure, isClearRefusal, razorpayErrorText } = require('../../lib/refundFailure');
+const { notifyAdmins } = require('../../lib/notifications');
+const notifyAdminsSafe = (n) => Promise.resolve().then(() => notifyAdmins(n)).catch((e) => logger.warn('[escrowPayout] admin alert failed', { error: e?.message }));
+const { refundFailure, recordRefundFailure, recordRefundUnconfirmed, refundUnconfirmed, isClearRefusal, razorpayErrorText } = require('../../lib/refundFailure');
 
 const IN_FLIGHT_STATUSES = ['queued', 'pending', 'processing'];
 const DEAD_STATUSES = ['failed', 'rejected', 'reversed', 'cancelled'];
@@ -260,14 +262,24 @@ async function retryPayout(escrowId, { leg, sellerDetails, note }, adminId, ip) 
   // Back to RELEASED now that this leg has a payout on file again, but only when the OTHER leg is not itself failed or
   // unconfirmed (audit Nov 2026, F3: one retried leg used to hide the other leg's failure).
   const otherStatus = leg === 'seller' ? escrow.partnerPayoutStatus : escrow.sellerPayoutStatus;
-  const updated = await prisma.escrowTransaction.update({
-    where: { id: escrowId },
+  // Guarded on the claim this retry made (still payout-failed, still this attempt): another action that took the escrow in the
+  // meantime is never overwritten. If it happened anyway, the payout above exists, so admins are told at once.
+  const done = await prisma.escrowTransaction.updateMany({
+    where: { id: escrowId, status: 'HELD_PAYOUT_FAILED', payoutAttempt: nextAttempt },
     data: {
       ...legData,
       ...(NOT_PAID_STATUSES.includes(otherStatus) ? {} : { status: 'RELEASED' }),
       adminNote: `${escrow.adminNote ? `${escrow.adminNote} | ` : ''}${leg} payout retried (attempt ${nextAttempt}): ${payout.id}${note ? ` — ${note}` : ''}`,
     },
   });
+  if (done.count === 0) {
+    logger.error('[escrowPayout] retried payout created but the escrow changed meanwhile: check for a double payment', { escrowId, leg, payoutId: payout.id, attempt: nextAttempt });
+    await notifyAdminsSafe({
+      title: 'Check this escrow for a double payment',
+      message: `A retried ${leg} payout (${payout.id}) was created while another action changed this escrow. Check RazorpayX and the escrow page before doing anything else.`,
+    });
+  }
+  const updated = await prisma.escrowTransaction.findUnique({ where: { id: escrowId } });
 
   // F3: the new payout gets its own ledger row, so its webhook can settle it.
   await ledger.onPayoutRecreated(escrow, { leg, payoutId: payout.id, status: payout.status, attempt: nextAttempt, amountPaise });
@@ -301,7 +313,8 @@ async function resolvePayout(escrowId, { resolution, note }, adminId, ip) {
   }
 
   const claim = await prisma.escrowTransaction.updateMany({
-    where: { id: escrowId, status: 'HELD_PAYOUT_FAILED' },
+    // Keyed on the attempt read above too, so a retry that claimed the escrow meanwhile (it bumps payoutAttempt) wins.
+    where: { id: escrowId, status: 'HELD_PAYOUT_FAILED', payoutAttempt: escrow.payoutAttempt != null ? escrow.payoutAttempt : { isSet: false } },
     data: {
       status: 'RELEASED',
       resolvedAt: new Date(),
@@ -380,26 +393,44 @@ async function refundRemaining(escrowId, note, adminId, ip) {
   // double-click (or a retried request after a slow response) could pass
   // every check above twice and call refundPayment twice.
   const claim = await prisma.escrowTransaction.updateMany({
-    where: { id: escrowId, status: 'HELD_PAYOUT_FAILED' },
+    // Keyed on the attempt read above too, so a retry that claimed the escrow meanwhile (it bumps payoutAttempt) wins.
+    where: { id: escrowId, status: 'HELD_PAYOUT_FAILED', payoutAttempt: escrow.payoutAttempt != null ? escrow.payoutAttempt : { isSet: false } },
     data: { status: 'REFUNDED', refundedAt: new Date() },
   });
   if (claim.count === 0) throw new ApiError(400, 'This escrow is not in a payout-failed state', { code: 'ESCROW_NOT_PAYOUT_FAILED' });
 
+  const claimedAt = Date.now();
   let refundResult;
   try {
     refundResult = await refundPayment(escrow.razorpayPaymentId, remainingPaise);
   } catch (err) {
-    // Undo the claim so a retry after a transient Razorpay failure can
-    // still go through, same as refund()'s own rollback.
-    await prisma.escrowTransaction.update({
-      where: { id: escrowId },
-      data: { status: 'HELD_PAYOUT_FAILED', refundedAt: null },
-    });
-    // Same handling as refund(): a low payments balance gets the "top up and try again" instruction (RAZORPAY_BALANCE_LOW),
-    // anything else keeps Razorpay's own words (never "undefined": the error can be a bare {statusCode, error:{}}),
-    // and the failed attempt goes into the audit trail.
-    await recordRefundFailure({ escrowId, actorId: adminId, actorRole: 'ADMIN', ip, amountPaise: remainingPaise, paymentId: escrow.razorpayPaymentId, route: 'refund-remaining', err });
-    throw refundFailure(err);
+    // Security audit run-2 (28 Nov 2026): only a clear "no" (4xx) undoes the claim. Without an answer the refund may exist, so
+    // the escrow stays REFUNDED (no retry or resolve can pay it out) and admins check it in Razorpay.
+    if (!isClearRefusal(err)) {
+      let found = null;
+      try { found = await findRecentRefund(escrow.razorpayPaymentId, remainingPaise, claimedAt, escrow.refundIds || []); } catch { found = null; }
+      if (!found) {
+        // Counted now as if sent (the escrow stays REFUNDED either way) and marked, so the refund.created webhook only records its id.
+        await prisma.escrowTransaction.updateMany({
+          where: { id: escrowId, status: 'REFUNDED' },
+          data: { refundedAmountPaise: (escrow.refundedAmountPaise || 0) + remainingPaise, unconfirmedRefundPaise: remainingPaise, refundReason: 'REFUND_REMAINING' },
+        });
+        await recordRefundUnconfirmed({ escrowId, actorId: adminId, actorRole: 'ADMIN', ip, amountPaise: remainingPaise, paymentId: escrow.razorpayPaymentId, route: 'refund-remaining', err });
+        throw refundUnconfirmed();
+      }
+      refundResult = found;
+    } else {
+      // Razorpay refused: undo the claim so the stuck payout can be handled again.
+      await prisma.escrowTransaction.update({
+        where: { id: escrowId },
+        data: { status: 'HELD_PAYOUT_FAILED', refundedAt: null },
+      });
+      // Same handling as refund(): a low payments balance gets the "top up and try again" instruction (RAZORPAY_BALANCE_LOW),
+      // anything else keeps Razorpay's own words (never "undefined": the error can be a bare {statusCode, error:{}}),
+      // and the failed attempt goes into the audit trail.
+      await recordRefundFailure({ escrowId, actorId: adminId, actorRole: 'ADMIN', ip, amountPaise: remainingPaise, paymentId: escrow.razorpayPaymentId, route: 'refund-remaining', err });
+      throw refundFailure(err);
+    }
   }
 
   // BE-6 — this refund closes out whatever was left (remainingPaise), so

@@ -5,7 +5,7 @@ jest.mock('../../src/lib/prisma', () => ({
   user: { findUnique: jest.fn() },
   escrowTransaction: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
 }));
-jest.mock('../../src/lib/razorpay', () => ({
+jest.mock('../../src/lib/razorpay', () => ({ findRecentRefund: jest.fn(),
   razorpay: { payments: { fetch: jest.fn() }, orders: { fetch: jest.fn(), fetchPayments: jest.fn() } },
   createEscrowOrder: jest.fn(), refundPayment: jest.fn(),
   createPayoutContact: jest.fn(), createPayoutFundAccount: jest.fn(), createPayout: jest.fn(), validateFundAccountOrWarn: jest.fn(),
@@ -168,10 +168,17 @@ describe('refundPartial: failures and races leave the money state exactly as it 
 
   test('another Razorpay failure keeps its own text and code', async () => {
     prisma.escrowTransaction.findUnique.mockResolvedValue(held());
-    rz.refundPayment.mockRejectedValue({ statusCode: 500, error: { description: 'Gateway down' } });
+    rz.refundPayment.mockRejectedValue({ statusCode: 400, error: { description: 'Gateway down' } });
     await expect(svc.refundPartial('e1', 'a1', 'ip', { amountPaise: 500_000, reason: REASON })).rejects.toMatchObject({
       message: expect.stringContaining('Gateway down'), data: { code: 'RAZORPAY_ERROR' },
     });
+  });
+  test('NO ANSWER from Razorpay keeps the reserved total (the escrow cannot be released for that money) and tells admins (audit run-2)', async () => {
+    prisma.escrowTransaction.findUnique.mockResolvedValue(held());
+    rz.refundPayment.mockRejectedValue(new Error('ETIMEDOUT'));
+    rz.findRecentRefund.mockResolvedValue(null);
+    await expect(svc.refundPartial('e1', 'a1', 'ip', { amountPaise: 500_000, reason: REASON })).rejects.toMatchObject({ statusCode: 502, data: { code: 'REFUND_UNCONFIRMED' } });
+    expect(prisma.escrowTransaction.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundedAmountPaise: 0 }) }));
   });
 
   test('losing the race to another admin (claim matches nothing) never calls Razorpay', async () => {

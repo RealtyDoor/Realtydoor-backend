@@ -15,15 +15,26 @@ const holdWindowDays = (lead, windowDays) => windowDays + (lead && lead.holdExte
 // A booked visit nobody attends is flagged to admin this many days after its slot. It keeps counting as a sign of life until an admin confirms the no-show.
 const NO_SHOW_GRACE_DAYS = 7;
 
+// Only what has already happened counts, and nothing counts as later than `now`. Security audit run-2 (28 Nov 2026),
+// leads.scheduleVisit.unbounded-future-slot-extends-buyer-hold: a future siteVisitScheduledAt used to win Math.max, so the
+// 30-day clock ran from a date the partner picked (2099 held the buyer for ever).
+// - siteVisitScheduledAt is the one date the partner chooses. While it is still ahead it is left out (clamping it to now
+//   would keep the clock at zero until the slot). The booking itself still counts through otpGeneratedAt, set when it is made.
+// - Every other stamp is written by the server when the event happens, so one a little ahead of `now` is clock skew: it is
+//   clamped to `now` and still counts as recent.
 function lastActivity(lead, now = new Date()) {
+  const nowMs = new Date(now).getTime();
   const attended = !!(lead.otpVerifiedAt || lead.visitOutcomeAt);
   const bookedCounts = attended || !lead.visitNoShowConfirmedAt;
+  const slot = bookedCounts && lead.siteVisitScheduledAt ? new Date(lead.siteVisitScheduledAt).getTime() : null;
   const stamps = [
-    lead.createdAt, lead.assignedAt, bookedCounts ? lead.siteVisitScheduledAt : null, bookedCounts ? lead.otpGeneratedAt : null,
+    lead.createdAt, lead.assignedAt, bookedCounts ? lead.otpGeneratedAt : null,
     lead.otpVerifiedAt, lead.visitOutcomeAt, lead.closedAt, lead.buyerSignedUpAt,
     ...(lead.escrowTransactions || []).flatMap((e) => [e.createdAt, e.heldAt, e.releasedAt]),
-  ].filter(Boolean).map((d) => new Date(d).getTime());
-  return Math.max(...stamps);
+  ].filter(Boolean).map((d) => Math.min(new Date(d).getTime(), nowMs));
+  if (slot !== null && slot <= nowMs) stamps.push(slot);
+  // createdAt is always set for a real lead, so this is never empty; fall back to now rather than -Infinity.
+  return stamps.length ? Math.max(...stamps) : nowMs;
 }
 
 function decideBuyerOwnership({ priorLeads = [], accountCreatedAt = null, partnerId, windowDays, asOf = new Date() }) {

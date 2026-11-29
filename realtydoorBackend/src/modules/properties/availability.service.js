@@ -19,6 +19,9 @@ const OFF_MARKET = ['SOLD', 'RENTED'];
 // field is missing on MongoDB, which would hide every existing listing, so the three cases are spelled out.)
 const ON_MARKET = { OR: [{ availability: null }, { availability: { isSet: false } }, { availability: { in: ['AVAILABLE', 'ON_HOLD'] } }] };
 
+const canManageListings = (u) => !!u && u.role === 'ADMIN'
+  && (u.staffRole == null || u.staffRole === 'SUPER_ADMIN' || (u.adminPermissions || []).includes('LISTINGS'));
+
 async function setAvailability(propertyId, availability, { note, actor, ip }) {
   if (!VALUES.includes(availability)) throw new ApiError(400, 'Choose Available, On hold, Sold or Rented.', { code: 'INVALID_AVAILABILITY' });
   const property = await prisma.property.findUnique({
@@ -26,7 +29,10 @@ async function setAvailability(propertyId, availability, { note, actor, ip }) {
     select: { id: true, title: true, slug: true, partnerId: true, publishStatus: true, listingType: true, availability: true, projectId: true, propertyType: true },
   });
   if (!property) throw new ApiError(404, 'Property not found');
-  if (actor.role !== 'ADMIN' && property.partnerId !== actor.id) throw new ApiError(404, 'Property not found');
+  // The owner, or an admin who may manage listings. The partner route reaches here without requirePermission('LISTINGS'), so the
+  // same rule as that gate is applied here for every route: unrestricted (no staffRole, or SUPER_ADMIN) or holding LISTINGS.
+  // Security audit run-2 (28 Nov 2026), availability.service:partner-route-admin-bypasses-listings-permission.
+  if (property.partnerId !== actor.id && !canManageListings(actor)) throw new ApiError(404, 'Property not found');
   if (property.publishStatus !== 'APPROVED') {
     throw new ApiError(409, 'Only a live listing can be marked sold, rented or on hold.', { code: 'LISTING_NOT_LIVE' });
   }

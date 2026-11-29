@@ -31,11 +31,17 @@ const submitLeadSchema = z.object({
   buyerMessage: z.string().max(500).optional(),
 });
 
+// Security audit run-2 (28 Nov 2026), leads.scheduleVisit.unbounded-future-slot-extends-buyer-hold: a booked visit is a
+// near-term sign of life. With no upper bound a partner could book 2099 over the API and hold the buyer for ever. The
+// partner screen (ScheduleVisitSheet) offers today plus 6 days, so 7 days ahead is the most the server accepts.
+const MAX_VISIT_AHEAD_DAYS = 7;
 const scheduleVisitSchema = z.object({
-  scheduledAt: z.string().datetime().refine(
-    (d) => new Date(d) > new Date(),
-    { message: 'Visit must be scheduled in the future' }
-  ),
+  scheduledAt: z.string().datetime()
+    .refine((d) => new Date(d) > new Date(), { message: 'Visit must be scheduled in the future' })
+    .refine(
+      (d) => new Date(d).getTime() <= Date.now() + MAX_VISIT_AHEAD_DAYS * 86_400_000,
+      { message: `Visit must be within the next ${MAX_VISIT_AHEAD_DAYS} days` }
+    ),
 });
 
 const verifyOtpSchema = z.object({
@@ -83,4 +89,4 @@ const requestHoldExtensionSchema = z.object({ note: z.string().trim().min(5, 'Sa
 
 const contestCreditSchema = z.object({ note: z.string().trim().min(5, 'Say why in a few words').max(500) });
 
-module.exports = { requestHoldExtensionSchema, releaseRegistrationSchema, contestCreditSchema, submitLeadSchema, partnerAddLeadSchema, scheduleVisitSchema, verifyOtpSchema, uploadDocsSchema, requestDropSchema, updateVisitOutcomeSchema, closeLeadSchema };
+module.exports = { MAX_VISIT_AHEAD_DAYS, requestHoldExtensionSchema, releaseRegistrationSchema, contestCreditSchema, submitLeadSchema, partnerAddLeadSchema, scheduleVisitSchema, verifyOtpSchema, uploadDocsSchema, requestDropSchema, updateVisitOutcomeSchema, closeLeadSchema };

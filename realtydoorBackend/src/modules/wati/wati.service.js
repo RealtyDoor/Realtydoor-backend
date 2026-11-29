@@ -3,6 +3,7 @@ const ApiError = require('../../utils/ApiError');
 const { createAuditLog } = require('../../lib/auditLog');
 const { sendTemplateMessage } = require('../../lib/wati');
 const { maskPhone } = require('../../lib/phoneUtils');
+const { redactRow } = require('../../lib/codeTemplates');
 
 // Only an APPROVED template can actually deliver — Meta rejects the rest. The
 // test-send and any future event wiring check against this.
@@ -218,7 +219,8 @@ async function listMessages(filters, skip, limit) {
 
   // Masked even for admin — a delivery log is an operational view, not a
   // reason to dump every buyer's number into one exportable list.
-  return { data: data.map((m) => ({ ...m, recipientPhone: maskPhone(m.recipientPhone) })), total };
+  // One-time codes are hidden on read as well, for rows stored before codes were redacted on write.
+  return { data: data.map((m) => ({ ...redactRow(m), recipientPhone: maskPhone(m.recipientPhone) })), total };
 }
 
 // B131 — messages only leave SENT when WATI's delivery callback reaches us,
