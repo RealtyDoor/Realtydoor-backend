@@ -2,6 +2,7 @@
  * Data clean-up from the QA logs: B35, B46, B51, T4, T5, T19, T41. Reads, reports, and (with flags) fixes the safe ones.
  *
  *   node scripts/dataCleanup.js                  # report only, changes nothing
+ *   (every --apply also needs --confirm-host <host>, exactly as the script prints it)
  *   node scripts/dataCleanup.js --apply          # deactivates QA services (T41) and CLOSES the known junk tickets (T19, B46)
  *   node scripts/dataCleanup.js --apply --fix-types   # also fixes property types saved as PLOT whose title says flat / villa / house (B51)
  *   node scripts/dataCleanup.js --apply --archive-old  # ARCHIVES old test listings (QA-named, orphaned partner, rent typed as a price, hint-text description) and closes the open leads on them (B35, T4, T5, T8, B27b). Hidden from the site, reversible.
@@ -17,6 +18,7 @@ const APPLY = process.argv.includes('--apply');
 const FIX_TYPES = process.argv.includes('--fix-types');
 const ARCHIVE_OLD = process.argv.includes('--archive-old');
 const prisma = new PrismaClient();
+require('./lib/confirmHost').requireConfirmedHost(APPLY);
 const tag = (change) => (APPLY && change ? '' : ' (dry run)');
 
 async function main() {
@@ -29,7 +31,7 @@ async function main() {
     prisma.serviceTicket.findMany({ select: { id: true, subject: true, status: true } }),
     prisma.user.findMany({ select: { id: true } }),
     prisma.lead.findMany({ select: { id: true, propertyId: true, status: true } }),
-    prisma.escrowTransaction.findMany({ where: { status: { in: ['HELD', 'HELD_PAYOUT_FAILED', 'PAYMENT_PENDING'] } }, select: { leadId: true } }),
+    prisma.escrowTransaction.findMany({ where: { status: { in: ['HELD', 'PAYMENT_PENDING', 'HELD_PAYOUT_FAILED', 'FROZEN', 'PARTIALLY_REFUNDED'] } } /* every state that holds buyer money (security audit run-2) */, select: { leadId: true } }),
   ]);
 
   const qa = plan.planQaServices(services);

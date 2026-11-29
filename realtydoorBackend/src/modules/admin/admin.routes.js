@@ -31,6 +31,7 @@ const { perUserLimiter } = require('../../middleware/rateLimiter');
 const { validateObjectId } = require('../../middleware/validateObjectId');
 const { videoTourUploader, onboardingDocUploader, buildMulter, IMAGE_FORMATS } = require('../../lib/fileUpload');
 const { auditAction } = require('../../middleware/auditAction');
+const { requireAccessIdentityMatch } = require('../../middleware/cloudflareAccess');
 
 // T45 — a vendor is never hard-deleted (DELETE only deactivates), so the audit
 // log says what actually happened.
@@ -57,7 +58,7 @@ function uploadContentImageMiddleware(req, res, next) {
   });
 }
 
-router.use(authenticate, requireAdmin, perUserLimiter);
+router.use(authenticate, requireAdmin, requireAccessIdentityMatch, perUserLimiter); // Access identity = signed-in admin (when enforced)
 router.use(restrictSalesOnly); // a sales-only BDE reaches only the lead routes (middleware/salesOnly.js)
 
 // Lead management

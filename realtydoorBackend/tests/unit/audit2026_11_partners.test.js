@@ -275,6 +275,14 @@ describe('P4: commission terms are frozen once money has moved, and every payee 
     await expect(commission.setLeadTerms('l1', terms, 'adm', 'ip')).rejects.toMatchObject({ statusCode: 400, data: { code: 'PAYEE_NOT_ELIGIBLE' }, message: expect.stringContaining(why) });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
+  test('a 100% fee paid 100% to one partner is refused: each side is capped at 20% like /deal-rate (security audit run-2)', async () => {
+    prisma.lead.findUnique.mockResolvedValue(lead());
+    prisma.user.findMany.mockResolvedValue([{ id: 'p1', name: 'Asha', role: 'PARTNER', kycStatus: 'VERIFIED', isSuspended: false }]);
+    prisma.platformConfig.findMany.mockResolvedValue([]);
+    const err = await commission.setLeadTerms('l1', { feePct: 100, lines: [{ payeeRole: 'CLOSING_AGENT', pct: 100 }] }, 'adm', 'ip').catch((e) => e);
+    expect(err).toMatchObject({ statusCode: 400, data: { code: 'RATE_ABOVE_CAP' } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
   test('the deal price has a ceiling', () => {
     const { setLeadTermsSchema } = require('../../src/modules/commission/commission.validator');
     const lines = [{ payeeRole: 'CLOSING_AGENT', pct: 50 }];

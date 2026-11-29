@@ -199,9 +199,9 @@ describe('ledger', () => {
     prisma.moneyLedgerEntry.findUnique.mockResolvedValueOnce({ id: 'orig', leadId: 'l1' });
     prisma.moneyLedgerEntry.findFirst.mockResolvedValueOnce({ id: 'already' });
     await expect(ledger.addManual({ type: 'ADJUSTMENT', direction: 'NONE', partyType: 'REALTYDOOR', grossPaise: 100, reason: 'fix', reversesEntryId: 'orig' }, 'a')).rejects.toMatchObject({ statusCode: 409 });
-    prisma.moneyLedgerEntry.findUnique.mockReset().mockResolvedValueOnce({ id: 'orig', leadId: 'l1' }).mockResolvedValue(null);
+    prisma.moneyLedgerEntry.findUnique.mockReset().mockResolvedValueOnce({ id: 'orig', leadId: 'l1', direction: 'IN', grossPaise: 100 }).mockResolvedValue(null);
     prisma.moneyLedgerEntry.findFirst.mockReset().mockResolvedValue(null);
-    const e = await ledger.addManual({ type: 'ADJUSTMENT', direction: 'NONE', partyType: 'REALTYDOOR', grossPaise: -100, reason: 'duplicate line', reversesEntryId: 'orig' }, 'admin1');
+    const e = await ledger.addManual({ type: 'ADJUSTMENT', direction: 'OUT', partyType: 'REALTYDOOR', grossPaise: 100, reason: 'duplicate line', reversesEntryId: 'orig' }, 'admin1');
     expect(e).toMatchObject({ reversesEntryId: 'orig', reason: 'duplicate line', createdByType: 'ADMIN', leadId: 'l1' });
   });
   test('CSV cells cannot run as formulas and quote commas', () => {
@@ -596,9 +596,10 @@ describe('TDS ledger', () => {
   test('deposit needs challan and BSR, writes a TDS_DEPOSITED ledger line and an audit entry', async () => {
     await expect(tds.recordDeposit(['t1'], { challanNumber: '', bsrCode: '' }, 'a', 'ip')).rejects.toMatchObject({ statusCode: 400 });
     prisma.tdsEntry.findUnique.mockResolvedValue(entry());
-    prisma.tdsEntry.update.mockImplementation(async ({ data }) => entry(data));
-    await tds.recordDeposit(['t1'], { challanNumber: 'CH123', bsrCode: '0510308', depositedAt: '2026-10-21T00:00:00Z' }, 'admin1', '::1');
-    expect(prisma.tdsEntry.update.mock.calls[0][0].data).toEqual({ depositedAt: new Date('2026-10-21T00:00:00Z'), challanNumber: 'CH123', bsrCode: '0510308' });
+    prisma.tdsEntry.updateMany.mockResolvedValue({ count: 1 });
+    await tds.recordDeposit(['t1', 't1'], { challanNumber: 'CH123', bsrCode: '0510308', depositedAt: '2026-10-21T00:00:00Z' }, 'admin1', '::1');
+    expect(prisma.tdsEntry.updateMany).toHaveBeenCalledTimes(1); // the same id twice is one deposit (security audit run-2)
+    expect(prisma.tdsEntry.updateMany.mock.calls[0][0].data).toEqual({ depositedAt: new Date('2026-10-21T00:00:00Z'), challanNumber: 'CH123', bsrCode: '0510308' });
     expect(prisma.moneyLedgerEntry.create.mock.calls.at(-1)[0].data).toMatchObject({ type: 'TDS_DEPOSITED', grossPaise: 150000, direction: 'OUT' });
     expect(lastAudit()).toMatchObject({ action: 'TDS_DEPOSITED', adminId: 'admin1' });
   });

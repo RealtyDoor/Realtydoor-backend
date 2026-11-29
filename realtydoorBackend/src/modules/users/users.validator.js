@@ -1,12 +1,34 @@
 const { z } = require('zod');
 const { objectId } = require('../../utils/validators');
 const { phoneField } = require('../../lib/phoneUtils');
-const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE, unsignUrl } = require('../../lib/signedUrls');
 
 // Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. Answers echo what was
 // typed, and every answer signs private file links, so a private link typed as a whole text field came back as a fresh signed link.
-// Typed text never needs to be one. (Ticket photos are real uploads into a private folder and are not checked here.)
+// Typed text never needs to be one. (Ticket photos may be private ticket uploads: see isAllowedTicketPhotoLink below.)
 const profileText = (schema) => schema.refine((v) => !isPrivateFileLink(v), { message: PRIVATE_LINK_MESSAGE });
+
+// Security audit run-2 (28 Nov 2026), users.tickets.photo-links-not-own-uploads. Every answer signs any private file link of our
+// bucket, and admins open ticket photos, so a buyer who put someone's KYC or document link in `photos` got a fresh signed link to it.
+// Ticket evidence is stored flat as tickets/<random name> (lib/fileUpload.js ticketEvidenceUploader), so a private link is allowed
+// only when it is one of those; every other private folder (kyc/, documents/, visits/ ...) is refused. Public links (listing images,
+// or a host in TRUSTED_MEDIA_HOSTS) are still checked by the service. Uploads are not recorded per buyer, so this cannot yet prove
+// that the ticket file is the buyer's own.
+const TICKET_PHOTO_MESSAGE = 'Photos must be uploaded with this ticket';
+function isAllowedTicketPhotoLink(value) {
+  if (typeof value !== 'string') return false;
+  let u;
+  try { u = new URL(unsignUrl(value)); } catch { return false; }
+  const bucket = `${process.env.AWS_S3_BUCKET}.s3.${process.env.AWS_REGION}.amazonaws.com`.toLowerCase();
+  if (u.hostname.toLowerCase() !== bucket) return true; // other hosts: the service allows only TRUSTED_MEDIA_HOSTS
+  let key;
+  try { key = decodeURIComponent(u.pathname.slice(1)); } catch { return false; }
+  const parts = key.split('/');
+  if (parts.includes('..') || parts.includes('.')) return false; // tickets%2F..%2Fkyc%2F... style names
+  if (!isPrivateFileLink(value)) return true; // a public file of ours (a listing image)
+  return parts.length === 2 && parts[0] === 'tickets' && parts[1] !== '' && parts[1] !== '..' && parts[1] !== '.';
+}
+const ticketPhotos = z.array(z.string().url().refine(isAllowedTicketPhotoLink, { message: TICKET_PHOTO_MESSAGE })).max(10).optional();
 
 const requestPhoneOtpSchema = z.object({
   phone: phoneField,
@@ -48,7 +70,7 @@ const raiseTicketSchema = z.object({
   // knows it (e.g. raised right after a specific closed deal). Admin can
   // also set/correct this later via PATCH .../tickets/:id/link-deal.
   leadId: objectId.optional(),
-  photos: z.array(z.string().url()).max(10).optional(),
+  photos: ticketPhotos,
 });
 
 const reopenTicketSchema = z.object({
@@ -62,7 +84,7 @@ const verifyTicketSchema = z.object({
 
 const ticketCommentSchema = z.object({
   text: profileText(z.string().min(1).max(2000)),
-  photos: z.array(z.string().url()).max(10).optional(),
+  photos: ticketPhotos,
 });
 
 // Dev feedback, 2026-10-08 — tenureMonths and submittedDocIds already exist
@@ -175,6 +197,7 @@ module.exports = {
   toggleFavoriteSchema,
   uploadDocumentSchema,
   raiseTicketSchema,
+  isAllowedTicketPhotoLink,
   createLoanSchema,
   updateProfileSchema,
   requestVideoTourSchema,

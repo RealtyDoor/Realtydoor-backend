@@ -1,4 +1,18 @@
 const { z } = require('zod');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. Locality pages are
+// public and every answer signs private file links, so a private link typed into any text of the report (an FAQ answer, a
+// landmark note, a source) came back to anyone as a fresh signed link. The report has no file fields, so every string is checked.
+function findPrivateLink(value, path, depth) {
+  if (typeof value === 'string') return isPrivateFileLink(value) ? path : null;
+  if (depth > 8 || !value || typeof value !== 'object') return null;
+  for (const [k, v] of Object.entries(value)) {
+    const p = findPrivateLink(v, [...path, Array.isArray(value) ? Number(k) : k], depth + 1);
+    if (p) return p;
+  }
+  return null;
+}
 
 const priceTrendsSchema = z.object({
   historical: z.array(z.object({ period: z.string(), price: z.number() })),
@@ -136,6 +150,9 @@ const upsertLocalitySchema = z.object({
   localTruth:              localTruthSchema.optional(),
   mapCenter:               mapCenterSchema.optional(),
   lastReviewedBy:          z.string().max(100).optional(),
+}).superRefine((data, ctx) => {
+  const path = findPrivateLink(data, [], 0);
+  if (path) ctx.addIssue({ code: 'custom', path, message: PRIVATE_LINK_MESSAGE });
 });
 
 // Place names are letters (any script), digits, spaces and a few marks. No angle brackets, quotes or slashes-as-markup: the name

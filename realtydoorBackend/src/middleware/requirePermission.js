@@ -22,4 +22,12 @@ function requirePermission(scope) {
   };
 }
 
-module.exports = { requirePermission };
+/** The same rule as requirePermission, as a yes/no, for a route that shows more to staff holding one of `scope`. */
+function holdsPermission(user, scope) {
+  if (!user || user.role !== 'ADMIN') return false;
+  if (user.staffRole == null || user.staffRole === 'SUPER_ADMIN') return true;
+  const held = user.adminPermissions || [];
+  return [].concat(scope).some((s) => held.includes(s));
+}
+
+module.exports = { requirePermission, holdsPermission };

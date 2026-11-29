@@ -12,11 +12,14 @@ const manualEntrySchema = z.object({
   leadId: objectId.optional(),
   escrowId: objectId.optional(),
   // Paise, integers.
-  grossPaise: z.number().int(),
-  gstPaise: z.number().int().optional(),
-  tdsPaise: z.number().int().optional(),
-  feePaise: z.number().int().optional(),
-  netPaise: z.number().int().optional(),
+  // Security audit run-2: amounts are never negative (the direction carries the sign), and a repeat of the same form send
+  // carries the same idempotencyKey, so a double click writes one row.
+  grossPaise: z.number().int().nonnegative(),
+  gstPaise: z.number().int().nonnegative().optional(),
+  tdsPaise: z.number().int().nonnegative().optional(),
+  feePaise: z.number().int().nonnegative().optional(),
+  netPaise: z.number().int().nonnegative().optional(),
+  idempotencyKey: z.string().min(8).max(100).optional(),
   razorpaySettlementId: z.string().max(100).optional(),
   utr: z.string().max(100).optional(),
   invoiceNumber: z.string().max(100).optional(),

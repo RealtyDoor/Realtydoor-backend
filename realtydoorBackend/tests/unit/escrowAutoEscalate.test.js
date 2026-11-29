@@ -11,7 +11,7 @@ const job = require('../../src/jobs/escrowAutoEscalate');
 
 beforeEach(() => {
   jest.clearAllMocks();
-  prisma.user.findMany.mockResolvedValue([{ id: 'adm1' }]);
+  prisma.user.findMany.mockResolvedValue([{ id: 'adm1', role: 'ADMIN', staffRole: null }, { id: 'sales1', role: 'ADMIN', staffRole: 'SALES', adminPermissions: ['LEADS'] }]);
   prisma.escrowTransaction.update.mockResolvedValue({});
 });
 
@@ -30,4 +30,10 @@ test('escalates each overdue token once, whatever holding state it is in', async
   expect(await job.runOnce()).toEqual({ escalated: 2 });
   expect(broadcastNotification).toHaveBeenCalledTimes(2);
   expect(prisma.escrowTransaction.update.mock.calls.map((c) => c[0].where.id)).toEqual(['e1', 'e2']);
+});
+
+test('the overdue notice goes to finance staff only, never to SALES-only staff (security audit run-2)', async () => {
+  prisma.escrowTransaction.findMany.mockResolvedValue([{ id: 'e9', status: 'HELD', amount: 50000, leadId: 'l9', autoEscalatedAt: null }]);
+  await job.runOnce();
+  expect(broadcastNotification.mock.calls.at(-1)[0].userIds).toEqual(['adm1']);
 });

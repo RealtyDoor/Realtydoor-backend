@@ -314,6 +314,12 @@ async function addManual(input, adminId) {
     if (!reverses) throw new ApiError(404, 'The entry to reverse was not found');
     const done = await prisma.moneyLedgerEntry.findFirst({ where: { reversesEntryId: reverses.id } });
     if (done) throw new ApiError(409, 'That entry was already reversed', { code: 'ALREADY_REVERSED' });
+    // Security audit run-2: a reversal removes the original from the profit view, so it must mirror it exactly (same amount,
+    // opposite direction) and be written as an ADJUSTMENT. A 1-paise "reversal" used to erase a Rs 10 lakh cost.
+    const opposite = { IN: 'OUT', OUT: 'IN', NONE: 'NONE' }[reverses.direction];
+    if (input.type !== 'ADJUSTMENT' || input.direction !== opposite || input.grossPaise !== reverses.grossPaise) {
+      throw new ApiError(400, `A reversal must be an ADJUSTMENT for the same amount (${reverses.grossPaise} paise) in the opposite direction (${opposite}).`, { code: 'REVERSAL_MISMATCH' });
+    }
   }
   return record({
     type: input.type, direction: input.direction, status: 'RECORDED',
@@ -324,7 +330,10 @@ async function addManual(input, adminId) {
     razorpaySettlementId: input.razorpaySettlementId || null, utr: input.utr || null, invoiceNumber: input.invoiceNumber || null,
     reversesEntryId: reverses?.id || null, reason: input.reason.trim(), note: input.note || null,
     entryDate: input.entryDate ? new Date(input.entryDate) : new Date(),
-    idempotencyKey: input.idempotencyKey || `manual:${adminId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+    // One reversal per entry even when two admins send it at the same moment (the key is unique). A client key is scoped to the admin.
+    idempotencyKey: reverses ? `reversal:${reverses.id}`
+      : input.idempotencyKey ? `manual:${adminId}:${input.idempotencyKey}`
+        : `manual:${adminId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
     createdByType: 'ADMIN', createdById: adminId,
   });
 }

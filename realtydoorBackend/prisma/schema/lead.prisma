@@ -123,7 +123,10 @@ model Lead {
   siteVisitScheduledAt DateTime?
   siteVisitOTP         String? // cleared after verification
   otpGeneratedAt       DateTime?
-  otpExpiresAt         DateTime? // = otpGeneratedAt + OTP_EXPIRY_MINUTES
+  // When the visit was first booked (from ASSIGNED). Kept when the visit is moved or the code resent, so moving a visit never
+  // restarts the 30-day hold; otpGeneratedAt is reset on every send and only times the code. Security audit run-2 (28 Nov 2026).
+  visitBookedAt        DateTime?
+  otpExpiresAt        DateTime? // = otpGeneratedAt + OTP_EXPIRY_MINUTES
   otpAttempts          Int       @default(0)
   otpLockedUntil       DateTime? // set after OTP_MAX_ATTEMPTS failures
   isOtpVerified        Boolean   @default(false)

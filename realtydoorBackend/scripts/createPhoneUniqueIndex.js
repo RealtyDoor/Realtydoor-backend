@@ -18,6 +18,7 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
 const APPLY = process.argv.includes('--apply');
+require('./lib/confirmHost').requireConfirmedHost(APPLY);
 
 async function main() {
   const duplicates = await prisma.user.groupBy({

@@ -216,7 +216,9 @@ function planBulk(rows, { preset = BUILDESK, existingKeys = new Set(), doNotCont
     counts.byReason[sorted.reason] = (counts.byReason[sorted.reason] || 0) + 1;
     counts.bySource[m.src.source] = (counts.bySource[m.src.source] || 0) + 1;
     counts.byStage[m.stage.salesStage] = (counts.byStage[m.stage.salesStage] || 0) + 1;
-    items.push({ ...m, ...sorted, batch });
+    // A Map of phone -> opt-out date carries the date onto the lead (security audit run-2); a plain Set still sorts the lead into C.
+    const optedOutAt = m.phone && doNotContact.has(m.phone) ? (typeof doNotContact.get === 'function' ? doNotContact.get(m.phone) : null) || new Date() : null;
+    items.push({ ...m, ...sorted, batch, ...(optedOutAt && { doNotContactAt: optedOutAt }) });
   }
   return { items, skipped, counts };
 }
@@ -229,6 +231,7 @@ function toLeadData(item, batch) {
     Object.assign(d, { status: 'DROPPED', droppedReasonCode: drop.code, droppedReason: drop.text, droppedAt: item.originalLeadAt || new Date() });
   }
   if (item.group === 'C' && !d.notQualifiedReason) d.notQualifiedReason = item.reason;
+  if (item.doNotContactAt) d.doNotContactAt = item.doNotContactAt;
   return d;
 }
 

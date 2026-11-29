@@ -104,10 +104,19 @@ describe('addManual', () => {
     expect(prisma.moneyLedgerEntry.create).not.toHaveBeenCalled();
   });
   test('a reversal points at the original and inherits its deal', async () => {
-    prisma.moneyLedgerEntry.findUnique.mockResolvedValueOnce({ id: 'orig', leadId: 'l7', escrowId: 'e7' }).mockResolvedValue(null);
+    prisma.moneyLedgerEntry.findUnique.mockResolvedValueOnce({ id: 'orig', leadId: 'l7', escrowId: 'e7', direction: 'OUT', grossPaise: 10000 }).mockResolvedValue(null);
     prisma.moneyLedgerEntry.findFirst.mockResolvedValue(null);
     const row = await ledger.addManual(manual({ reversesEntryId: 'orig' }), 'a1');
-    expect(row).toMatchObject({ reversesEntryId: 'orig', leadId: 'l7', escrowId: 'e7' });
+    expect(row).toMatchObject({ reversesEntryId: 'orig', leadId: 'l7', escrowId: 'e7', idempotencyKey: 'reversal:orig' });
+  });
+  test('a reversal must mirror the original: same amount, opposite direction, ADJUSTMENT (security audit run-2)', async () => {
+    const orig = { id: 'orig', leadId: 'l7', direction: 'OUT', grossPaise: 100000000, type: 'PARTNER_COMMISSION' };
+    for (const bad of [{ grossPaise: 1 }, { direction: 'NONE', grossPaise: 100000000 }, { type: 'GATEWAY_FEE', grossPaise: 100000000 }]) {
+      prisma.moneyLedgerEntry.findUnique.mockResolvedValueOnce(orig);
+      prisma.moneyLedgerEntry.findFirst.mockResolvedValueOnce(null);
+      await expect(ledger.addManual(manual({ reversesEntryId: 'orig', ...bad }), 'a1')).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(prisma.moneyLedgerEntry.create).not.toHaveBeenCalled();
   });
   test('fractional rupees are refused (paise only)', async () => {
     await expect(ledger.addManual(manual({ grossPaise: 100.5 }), 'a1')).rejects.toMatchObject({ statusCode: 400 });

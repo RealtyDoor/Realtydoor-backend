@@ -101,7 +101,7 @@ const PARTNER_VISIBLE_LEAD_FIELDS = [
   'source', 'status', 'addedByPartnerId', 'buyerConsentAt', 'relatedLeadId', 'assignedPartnerId', 'assignedAt', 'doNotContactAt',
   'creditContestedAt', 'creditContestNote', 'registrationLapsedAt', 'holdExtensionRequestedAt', 'holdExtensionNote', 'holdExtensionDecidedAt',
   'holdExtensionApproved', 'holdExtensionDays', 'projectId', 'noShowFlaggedAt', 'visitNoShowConfirmedAt', 'siteVisitScheduledAt',
-  'otpGeneratedAt', 'otpExpiresAt', 'otpAttempts', 'otpLockedUntil', 'isOtpVerified', 'otpVerifiedAt', 'otpOverrideRequestedByPartner',
+  'otpGeneratedAt', 'visitBookedAt', 'otpExpiresAt', 'otpAttempts', 'otpLockedUntil', 'isOtpVerified', 'otpVerifiedAt', 'otpOverrideRequestedByPartner',
   'otpOverrideRequestedAt', 'buyerFeedbackStatus', 'feedbackReceivedAt', 'visitNotes', 'visitPhotoUrls', 'closureDocumentUrls', 'partnerNotes',
   'closingPrice', 'allocationLetterUrl', 'allocationLetterUploadedAt', 'allocationLetterVerifiedAt', 'tokenReceiptUrl', 'closedAt',
   'contactRevealedAt', 'contactRevealedByPartnerId', 'visitOutcome', 'visitOutcomeAt', 'buyerRating', 'buyerRatingComment',
@@ -113,6 +113,7 @@ const BUYER_HIDDEN_ALL = [...new Set([
   // The partner's side of the lead rules: not the buyer's business.
   'creditContestedAt', 'creditContestNote', 'registrationLapsedAt', 'holdExtensionRequestedAt', 'holdExtensionNote', 'holdExtensionDecidedAt',
   'holdExtensionApproved', 'holdExtensionDays', 'otpOverrideRequestedByPartner', 'otpOverrideRequestedAt', 'dropRequestReasonCode', 'droppedReasonCode',
+  'visitBookedAt',
 ])];
 const BUYER_VISIBLE_LEAD_FIELDS = [
   'id', 'refCode', 'buyerName', 'buyerEmail', 'buyerPhone', 'buyerId', 'buyerMessage', 'propertyId', 'propertyInterest', 'city', 'budget',
@@ -261,6 +262,7 @@ async function evaluateBuyerOwnership(phone, partnerId, { excludeLeadId, before 
         id: true, addedByPartnerId: true, registrationLapsedAt: true, holdExtensionApproved: true, holdExtensionDays: true, createdAt: true, assignedAt: true, siteVisitScheduledAt: true,
         // visitNoShowConfirmedAt: a confirmed no-show must not count as activity here either (security audit run-2).
         otpGeneratedAt: true, otpVerifiedAt: true, visitOutcomeAt: true, closedAt: true, visitNoShowConfirmedAt: true,
+        visitBookedAt: true, // the booking moment the hold counts, not the last code sent (security audit run-2, rebooking variant)
         escrowTransactions: { select: { createdAt: true, heldAt: true, releasedAt: true } },
       },
     }),
@@ -529,6 +531,7 @@ async function scheduleVisit(leadId, partnerId, scheduledAt) {
 
   const otp = generate();
   const otpExp = expiresAt();
+  const now = new Date();
 
   await prisma.lead.update({
     where: { id: leadId },
@@ -536,8 +539,12 @@ async function scheduleVisit(leadId, partnerId, scheduledAt) {
       status: 'SITE_VISIT_SCHEDULED',
       siteVisitScheduledAt: new Date(scheduledAt),
       siteVisitOTP: otp,
-      otpGeneratedAt: new Date(),
+      otpGeneratedAt: now,
       otpExpiresAt: otpExp,
+      // Security audit run-2 (28 Nov 2026), leads.scheduleVisit.unbounded-future-slot-extends-buyer-hold (rebooking variant):
+      // the hold counts the booking from visitBookedAt. Only the first booking sets it; moving the visit keeps it (a row booked
+      // before this field existed keeps its last booking moment), so moving a visit every few days no longer restarts the hold.
+      visitBookedAt: lead.status === 'ASSIGNED' ? now : (lead.visitBookedAt || lead.otpGeneratedAt || now),
       // Only the first booking starts the wrong-try count afresh. Moving a booked visit must not hand out three new tries.
       ...(lead.status === 'ASSIGNED' ? { otpAttempts: 0, otpLockedUntil: null } : {}),
     },
@@ -592,7 +599,12 @@ async function resendOtp(leadId, partnerId) {
 
   await prisma.lead.update({
     where: { id: leadId },
-    data: { siteVisitOTP: otp, otpGeneratedAt: new Date(), otpExpiresAt: otpExp },
+    data: {
+      siteVisitOTP: otp, otpGeneratedAt: new Date(), otpExpiresAt: otpExp,
+      // A resend is not a new booking. A row booked before visitBookedAt existed keeps its booking moment here, so resending the
+      // code cannot restart the hold through the otpGeneratedAt fallback (security audit run-2, 28 Nov 2026, rebooking variant).
+      ...(!lead.visitBookedAt && { visitBookedAt: lead.otpGeneratedAt || new Date() }),
+    },
   });
 
   try {

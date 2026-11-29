@@ -53,7 +53,9 @@ router.use('/notifications', notificationsRoutes);
 router.use('/escrow', escrowRoutes);
 
 // Admin
-router.use('/admin', adminRoutes);
-router.use('/reception', receptionRoutes); // reception desk: records site visits (23 Nov 2026)
+// Admin behind Cloudflare Access (29 Nov 2026): when CF_ACCESS_ENFORCE=true, these APIs answer only requests that passed Access.
+const { requireCloudflareAccess } = require('../middleware/cloudflareAccess');
+router.use('/admin', requireCloudflareAccess, adminRoutes);
+router.use('/reception', requireCloudflareAccess, receptionRoutes); // reception desk: records site visits (23 Nov 2026)
 
 module.exports = router;

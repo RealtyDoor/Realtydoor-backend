@@ -4,6 +4,7 @@ const logger = require('../../lib/logger');
 const { LIVE_PARTNER, listingOwnerBlocker } = require('../../lib/partnerStanding');
 const { withKeyLock } = require('../../lib/keyLock');
 const { isTrustedMediaUrl } = require('../../lib/trustedUrl');
+const { isAllowedTicketPhotoLink } = require('./users.validator');
 const otpAuth = require('../../lib/otpAuth');
 const escrowService = require('../escrow/escrow.service');
 const { isPhoneUniqueViolation } = require('../../lib/phoneUtils');
@@ -873,9 +874,17 @@ async function getSubscriptions(userId) {
 }
 
 // Audit Nov 2026 (U7). Photos on a ticket must be files uploaded to our own storage: admins open these links.
+// Security audit run-2 (28 Nov 2026), users.tickets.photo-links-not-own-uploads. Our bucket is a trusted host, so a buyer could
+// list another person's private file (kyc/, documents/, visits/ ...) and every answer would hand back a signed link to it. A private
+// link must be a ticket upload (tickets/<name>); checked here too, not only in the validator, because this is the last stop before
+// the link is stored.
 function assertOwnPhotoLinks(photos) {
+  if (photos != null && !Array.isArray(photos)) throw new ApiError(400, 'Photos must be a list.', { code: 'PHOTO_LINK_NOT_TRUSTED' });
   if ((photos || []).some((u) => !isTrustedMediaUrl(u))) {
     throw new ApiError(400, 'Photos must be uploaded here, not linked from another website.', { code: 'PHOTO_LINK_NOT_TRUSTED' });
+  }
+  if ((photos || []).some((u) => !isAllowedTicketPhotoLink(u))) {
+    throw new ApiError(400, 'Photos must be uploaded with this ticket.', { code: 'PHOTO_LINK_NOT_OWN_UPLOAD' });
   }
 }
 

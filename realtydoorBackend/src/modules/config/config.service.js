@@ -2,7 +2,7 @@ const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { withCache, cacheDel } = require('../../lib/cache');
 const CACHE_KEYS = require('../../lib/cacheKeys');
-const { isMoneyKey } = require('../money/moneyConfig');
+const { isMoneyKey, DEFINITIONS: MONEY_DEFINITIONS } = require('../money/moneyConfig');
 const { createAuditLog } = require('../../lib/auditLog');
 
 // Keys the frontend depends on unconditionally (no code-level fallback of its
@@ -78,6 +78,22 @@ function validateConfigValue(key, value, existing) {
       throw new ApiError(400, `"${key}" is a percentage and cannot exceed 100`);
     }
   }
+  // Security audit run-2 (money): a money setting is checked against its own definition, not only its name, so a key like
+  // processing_fee_gateway_pct_nri (no "_pct" at the end, no row yet) can no longer be saved as "500" or "abc".
+  const def = MONEY_DEFINITIONS[key];
+  if (def) {
+    const dflt = def[0];
+    if (typeof dflt === 'number') {
+      const num = Number(value);
+      if (String(value).trim() === '' || !Number.isFinite(num) || num < 0) throw new ApiError(400, `"${key}" must be a non-negative number`);
+      if (/_pct(_|$)/.test(key) && num > 100) throw new ApiError(400, `"${key}" is a percentage and cannot exceed 100`);
+      if (/_rupees$/.test(key) && num > 10000000) throw new ApiError(400, `"${key}" cannot be more than Rs 1,00,00,000`);
+    } else if (dflt === 'true' || dflt === 'false') {
+      if (value !== 'true' && value !== 'false') throw new ApiError(400, `"${key}" must be "true" or "false"`);
+    } else if (key === 'tds_missing_pan_action' && !['DEDUCT_HIGHER', 'BLOCK'].includes(value)) {
+      throw new ApiError(400, '"tds_missing_pan_action" must be DEDUCT_HIGHER or BLOCK');
+    }
+  }
 }
 
 async function adminUpsertConfig(key, { value, description, isPublic, reason }, adminId, ip) {
@@ -123,6 +139,11 @@ async function adminUpsertConfig(key, { value, description, isPublic, reason }, 
 async function adminDeleteConfig(key) {
   const entry = await prisma.platformConfig.findUnique({ where: { key } });
   if (!entry) throw new ApiError(404, `Config key "${key}" not found`);
+  // Security audit run-2 (money): deleting a money setting quietly reset it to its default (an empty GSTIN turned off the partner
+  // invoice check; BLOCK fell back to DEDUCT_HIGHER) with no reason and no before value. Money settings are changed, never deleted.
+  if (isMoneyKey(key)) {
+    throw new ApiError(400, `"${key}" is a money setting. Change its value (with a reason) instead of deleting it.`, { code: 'MONEY_SETTING_NOT_DELETABLE' });
+  }
   const deleted = await prisma.platformConfig.delete({ where: { key } });
   cacheDel(CACHE_KEYS.PUBLIC_CONFIG);
   return deleted;

@@ -1,3 +1,4 @@
+const { holdsPermission } = require('../../middleware/requirePermission');
 const { success } = require('../../utils/ApiResponse');
 const ApiError = require('../../utils/ApiError');
 const service = require('./analytics.service');
@@ -41,9 +42,12 @@ async function benchmarks(req, res, next) {
 async function overview(req, res, next) {
   try {
     const period = parsePeriod(req);
+    // Security audit run-2: revenue and the money held are finance figures; /analytics/revenue and /escrow-float already need
+    // FINANCE or FINANCE_VIEW, so the overview leaves them out (null) for LEADS-only or USERS-only staff.
+    const finance = holdsPermission(req.user, ['FINANCE', 'FINANCE_VIEW']);
     const [f, u, n, r, fl] = await Promise.all([
       service.getFunnel(period), service.getUserGrowth(period), service.getNriSegment(period),
-      service.getRevenueByStream(period), service.getEscrowFloat(),
+      finance ? service.getRevenueByStream(period) : null, finance ? service.getEscrowFloat() : null,
     ]);
     success(res, { period, funnel: f, users: u, nri: n, revenue: r, escrowFloat: fl });
   } catch (err) { next(err); }

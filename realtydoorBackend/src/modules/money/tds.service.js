@@ -69,6 +69,7 @@ async function summary(filters) {
 }
 
 async function recordDeposit(ids, { challanNumber, bsrCode, depositedAt }, adminId, ip) {
+  ids = [...new Set(ids)]; // security audit run-2: one id twice used to write two audit rows
   if (!challanNumber?.trim() || !bsrCode?.trim()) throw new ApiError(400, 'Challan number and BSR code are required');
   const when = depositedAt ? new Date(depositedAt) : new Date();
   if (Number.isNaN(when.getTime()) || when.getTime() > Date.now() + 24 * 3600e3) throw new ApiError(400, 'depositedAt is not a valid past date');
@@ -84,7 +85,10 @@ async function recordDeposit(ids, { challanNumber, bsrCode, depositedAt }, admin
   }
   for (const t of rows) {
     const id = t.id;
-    const updated = await prisma.tdsEntry.update({ where: { id }, data: { depositedAt: when, challanNumber: challanNumber.trim(), bsrCode: bsrCode.trim() } });
+    // Conditional write: a second admin recording the same deposit at the same moment gets 409, not a second record.
+    const claimed = await prisma.tdsEntry.updateMany({ where: { id, OR: [{ depositedAt: null }, { depositedAt: { isSet: false } }] }, data: { depositedAt: when, challanNumber: challanNumber.trim(), bsrCode: bsrCode.trim() } });
+    if (claimed.count !== 1) throw new ApiError(409, `TDS entry ${id} is already deposited`, { code: 'ALREADY_DEPOSITED' });
+    const updated = await prisma.tdsEntry.findUnique({ where: { id } });
     await ledger.onTdsDeposited(updated, { adminId });
     await createAuditLog({
       adminId, actorRole: 'ADMIN', action: 'TDS_DEPOSITED', targetType: 'TdsEntry', targetId: id,
@@ -96,6 +100,7 @@ async function recordDeposit(ids, { challanNumber, bsrCode, depositedAt }, admin
 }
 
 async function recordReturn(ids, { returnQuarter, filedAt }, adminId, ip) {
+  ids = [...new Set(ids)]; // security audit run-2: one id twice used to write two audit rows
   if (!returnQuarter?.trim()) throw new ApiError(400, 'returnQuarter is required (for example "2026-27 Q3")');
   const when = filedAt ? new Date(filedAt) : new Date();
   const done = [];
@@ -104,14 +109,18 @@ async function recordReturn(ids, { returnQuarter, filedAt }, adminId, ip) {
     const t = await prisma.tdsEntry.findUnique({ where: { id } });
     if (!t) throw new ApiError(404, `TDS entry ${id} not found`);
     if (t.tdsPaise > 0 && !t.depositedAt) throw new ApiError(409, `TDS entry ${id} is not deposited yet; a return reports deposited TDS`, { code: 'NOT_DEPOSITED' });
+    // Security audit run-2: a filed return is not overwritten by a second filing (it used to move the quarter silently).
+    if (t.returnFiledAt) throw new ApiError(409, `TDS entry ${id} already has a return recorded (${t.returnQuarter || 'no quarter'})`, { code: 'RETURN_ALREADY_FILED' });
     rows.push(t);
   }
   for (const t of rows) {
     const id = t.id;
-    const updated = await prisma.tdsEntry.update({ where: { id }, data: { returnQuarter: returnQuarter.trim(), returnFiledAt: when } });
+    const claimed = await prisma.tdsEntry.updateMany({ where: { id, OR: [{ returnFiledAt: null }, { returnFiledAt: { isSet: false } }] }, data: { returnQuarter: returnQuarter.trim(), returnFiledAt: when } });
+    if (claimed.count !== 1) throw new ApiError(409, `TDS entry ${id} already has a return recorded`, { code: 'RETURN_ALREADY_FILED' });
+    const updated = await prisma.tdsEntry.findUnique({ where: { id } });
     await createAuditLog({
       adminId, actorRole: 'ADMIN', action: 'TDS_RETURN_RECORDED', targetType: 'TdsEntry', targetId: id,
-      before: { returnQuarter: t.returnQuarter ?? null }, after: { returnQuarter: returnQuarter.trim(), returnFiledAt: when }, ipAddress: ip,
+      before: { returnQuarter: t.returnQuarter ?? null, returnFiledAt: t.returnFiledAt ?? null }, after: { returnQuarter: returnQuarter.trim(), returnFiledAt: when }, ipAddress: ip,
     });
     done.push(updated);
   }
@@ -119,6 +128,7 @@ async function recordReturn(ids, { returnQuarter, filedAt }, adminId, ip) {
 }
 
 async function recordForm16a(ids, { issuedAt }, adminId, ip) {
+  ids = [...new Set(ids)]; // security audit run-2: one id twice used to write two audit rows
   const when = issuedAt ? new Date(issuedAt) : new Date();
   const done = [];
   const rows = [];
@@ -126,14 +136,17 @@ async function recordForm16a(ids, { issuedAt }, adminId, ip) {
     const t = await prisma.tdsEntry.findUnique({ where: { id } });
     if (!t) throw new ApiError(404, `TDS entry ${id} not found`);
     if (t.tdsPaise > 0 && !t.returnFiledAt) throw new ApiError(409, `TDS entry ${id}: file the return before issuing Form 16A`, { code: 'RETURN_NOT_FILED' });
+    if (t.form16aIssuedAt) throw new ApiError(409, `TDS entry ${id}: Form 16A is already recorded as issued`, { code: 'FORM16A_ALREADY_ISSUED' });
     rows.push(t);
   }
   for (const t of rows) {
     const id = t.id;
-    const updated = await prisma.tdsEntry.update({ where: { id }, data: { form16aIssuedAt: when } });
+    const claimed = await prisma.tdsEntry.updateMany({ where: { id, OR: [{ form16aIssuedAt: null }, { form16aIssuedAt: { isSet: false } }] }, data: { form16aIssuedAt: when } });
+    if (claimed.count !== 1) throw new ApiError(409, `TDS entry ${id}: Form 16A is already recorded as issued`, { code: 'FORM16A_ALREADY_ISSUED' });
+    const updated = await prisma.tdsEntry.findUnique({ where: { id } });
     await createAuditLog({
       adminId, actorRole: 'ADMIN', action: 'TDS_FORM16A_ISSUED', targetType: 'TdsEntry', targetId: id,
-      after: { form16aIssuedAt: when }, ipAddress: ip,
+      before: { form16aIssuedAt: null }, after: { form16aIssuedAt: when }, ipAddress: ip,
     });
     done.push(updated);
   }

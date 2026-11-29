@@ -21,6 +21,7 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
 const APPLY = process.argv.includes('--apply');
+require('./lib/confirmHost').requireConfirmedHost(APPLY);
 // 7 Nov 2026: widened from HELD and PAYMENT_PENDING. createOrder() (escrow.service.js) refuses a new order while a token is in any of these
 // states (a frozen or part-refunded token still holds the buyer's money), so the index must back the same rule against the race.
 const ACTIVE_STATUSES = ['HELD', 'PAYMENT_PENDING', 'HELD_PAYOUT_FAILED', 'FROZEN', 'PARTIALLY_REFUNDED'];

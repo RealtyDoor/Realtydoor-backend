@@ -548,6 +548,8 @@ async function setLeadTerms(leadId, { feePct, dealPrice, lines, note, rateMeta }
     select: {
       id: true, assignedPartnerId: true, commissionLockedAt: true, commissionVersion: true,
       feePct: true, dealPriceAtLock: true, city: true, propertyId: true, commissionStatus: true,
+      partnerRatePct: true, platformFeePct: true,
+      commissionLines: { select: { payeeRole: true, payeeUserId: true, pct: true, flatAmountPaise: true } },
       escrowTransactions: { select: { status: true } },
       property: { select: { price: true, city: true, partnerId: true, projectId: true } },
     },
@@ -646,6 +648,13 @@ async function setLeadTerms(leadId, { feePct, dealPrice, lines, note, rateMeta }
     .reduce((sum, l) => sum + l.pct, 0);
   const snapPartnerRate = round6((effectiveFeePct * partnerLinesPct) / 100);
   const snapPlatformFee = round6(effectiveFeePct - snapPartnerRate);
+  // Security audit run-2 (money): this route used to accept a 100% fee paid 100% to one partner, while /deal-rate and the rate
+  // cards cap each side at 20% of the deal price. The same caps now hold here, so the per-deal route cannot pay out more.
+  if (snapPartnerRate > 20 || snapPlatformFee > 20) {
+    throw new ApiError(400, "The partner's share and Realtydoor's share can each be at most 20% of the deal price.", {
+      code: 'RATE_ABOVE_CAP', partnerRatePct: snapPartnerRate, platformFeePct: snapPlatformFee,
+    });
+  }
   const rateSnapshot = {
     partnerRatePct: snapPartnerRate,
     platformFeePct: snapPlatformFee,
@@ -697,9 +706,14 @@ async function setLeadTerms(leadId, { feePct, dealPrice, lines, note, rateMeta }
   await createAuditLog({
     adminId, action: wasLocked ? 'COMMISSION_REVISED' : 'COMMISSION_TERMS_SET',
     targetType: 'Lead', targetId: leadId,
-    before: { version: lead.commissionVersion, feePct: lead.feePct },
+    // Security audit run-2: the deal price is the multiplier of every payout, so both sides of it are recorded.
+    before: {
+      version: lead.commissionVersion, feePct: lead.feePct, dealPriceAtLock: lead.dealPriceAtLock ?? null,
+      partnerRatePct: lead.partnerRatePct ?? null, platformFeePct: lead.platformFeePct ?? null,
+      lines: lead.commissionLines ?? null,
+    },
     after: {
-      version, feePct: effectiveFeePct, lines: resolvedLines, retainedAmount, note: note ?? null,
+      version, feePct: effectiveFeePct, dealPriceAtLock: effectivePrice, lines: resolvedLines, retainedAmount, note: note ?? null,
       partnerRatePct: snapPartnerRate, platformFeePct: snapPlatformFee,
       rateSource: rateSnapshot.commissionRateSource, custom: rateSnapshot.commissionRateCustom,
     },

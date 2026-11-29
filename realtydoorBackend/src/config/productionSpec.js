@@ -45,6 +45,9 @@ const SPEC = [
   // ── Sign-in and secrets ───────────────────────────────────────────────
   e('CLERK_SECRET_KEY', 'auth', 'Clerk secret key of the instance in use. Production: the production instance (sk_live_).', { boot: 'required', secret: true, example: 'sk_test_xxxx', pattern: /^sk_live_/, patternHint: 'must be a production key (sk_live_)' }),
   e('CLERK_WEBHOOK_SECRET', 'auth', 'Signing secret of the Clerk webhook (whsec_).', { boot: 'required', secret: true, example: 'whsec_xxxx' }),
+  e('CF_ACCESS_ENFORCE', 'auth', 'Admin behind Cloudflare Access: "true" makes /api/admin and /api/reception answer only requests that passed Access, by the same person who is signed in. Leave unset until the Access application for the admin host is live (turning it on first locks every admin out).', { example: 'false' }),
+  e('CF_ACCESS_TEAM_DOMAIN', 'auth', 'Cloudflare Zero Trust team domain, for example yourteam.cloudflareaccess.com. Needed when CF_ACCESS_ENFORCE is true.', { example: '' }),
+  e('CF_ACCESS_AUD', 'auth', 'Application Audience (AUD) tag from the Access application of the admin host. Needed when CF_ACCESS_ENFORCE is true.', { example: '' }),
   e('OTP_HASH_SECRET', 'auth', 'Secret that hashes one-time codes. Long and random; never reuse a dev value in production.', { boot: 'required', secret: true, min: 16, example: '' }),
   e('AUDIT_HMAC_SECRET', 'auth', 'Signs the audit-log chain. In production it is required, separate from OTP_HASH_SECRET, and must never change afterwards (the chain check would fail). Outside production it may stay empty.', { boot: 'required', bootOnly: 'production', secret: true, min: 16, differsFrom: 'OTP_HASH_SECRET', example: '' }),
   e('OTP_EXPIRY_MINUTES', 'auth', 'How long a one-time code stays valid.', { default: '120', example: '120' }),

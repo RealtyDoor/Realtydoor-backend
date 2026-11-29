@@ -50,7 +50,14 @@ const envSchema = z.object({
   AUDIT_HMAC_SECRET: z.string().optional(),
   DEV_EXPOSE_OTP: z.string().optional(),
   DEV_API_KEY: z.string().optional(),
+  // Admin behind Cloudflare Access (middleware/cloudflareAccess.js). Off unless CF_ACCESS_ENFORCE=true; then both others are required.
+  CF_ACCESS_ENFORCE: z.enum(['true', 'false']).optional(),
+  CF_ACCESS_TEAM_DOMAIN: z.string().optional(),
+  CF_ACCESS_AUD: z.string().optional(),
 }).refine(
+  (env) => env.CF_ACCESS_ENFORCE !== 'true' || (Boolean(env.CF_ACCESS_TEAM_DOMAIN) && Boolean(env.CF_ACCESS_AUD)),
+  { message: 'CF_ACCESS_ENFORCE=true needs CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD.', path: ['CF_ACCESS_ENFORCE'] }
+).refine(
   (env) => Boolean(env.AWS_ACCESS_KEY_ID) === Boolean(env.AWS_SECRET_ACCESS_KEY),
   { message: 'Set both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or neither (neither = use the task IAM role).', path: ['AWS_ACCESS_KEY_ID'] }
 );

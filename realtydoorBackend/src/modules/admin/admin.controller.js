@@ -751,6 +751,12 @@ async function deleteVendor(req, res, next) {
 async function getAnalytics(req, res, next) {
   try {
     const analytics = await service.getAdminAnalytics();
+    // Security audit run-2: money figures only for staff with FINANCE or FINANCE_VIEW (the route also lets LEADS and USERS in).
+    const { holdsPermission } = require('../../middleware/requirePermission');
+    if (!holdsPermission(req.user, ['FINANCE', 'FINANCE_VIEW'])) {
+      analytics.escrowReleased = null;
+      analytics.revenueByMonth = null;
+    }
     success(res, analytics);
   } catch (err) { next(err); }
 }

@@ -77,3 +77,23 @@ describe('reviewing a document of a deleted account', () => {
     await expect(admin.adminVerifyDocument('d1', 'APPROVE', null, 'a1')).resolves.toMatchObject({ status: 'APPROVED' });
   });
 });
+
+describe('video tour link on admin edit (audit run-2)', () => {
+  const admin = require('../../src/modules/admin/admin.service');
+  const host = 'https://dummy-bucket.s3.ap-south-1.amazonaws.com';
+  beforeAll(() => { process.env.AWS_S3_BUCKET = 'dummy-bucket'; process.env.AWS_REGION = 'ap-south-1'; });
+  beforeEach(() => {
+    prisma.videoTourRequest = { findUnique: jest.fn(), update: jest.fn(async ({ data }) => ({ id: 'v1', ...data })) };
+    prisma.property = { ...(prisma.property || {}), findUnique: jest.fn(async () => ({ title: 'Flat' })) };
+  });
+  test('sending back the stored video link changes nothing (no re-sign path, no re-completion)', async () => {
+    prisma.videoTourRequest.findUnique.mockResolvedValue({ id: 'v1', userId: 'u1', status: 'COMPLETED', videoUrl: `${host}/video-tours/a.mp4` });
+    await admin.updateVideoTour('v1', { videoUrl: `${host}/video-tours/a.mp4?X-Amz-Signature=x&X-Amz-Date=1`, adminNote: 'note' });
+    expect(prisma.videoTourRequest.update.mock.calls[0][0].data).toEqual({ adminNote: 'note' });
+  });
+  test('another private file link is refused; a new video-tours upload is accepted', async () => {
+    prisma.videoTourRequest.findUnique.mockResolvedValue({ id: 'v1', userId: 'u1', status: 'ASSIGNED', videoUrl: null });
+    await expect(admin.updateVideoTour('v1', { videoUrl: `${host}/kyc/x.pdf` })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(admin.updateVideoTour('v1', { videoUrl: `${host}/video-tours/b.mp4` })).resolves.toMatchObject({ videoUrl: `${host}/video-tours/b.mp4` });
+  });
+});

@@ -520,6 +520,8 @@ async function overrideLeadOtp(leadId, adminId, ip, note) {
     data: {
       siteVisitOTP: otp,
       otpGeneratedAt: new Date(),
+      // A new code is not a new booking: an old row keeps its booking moment, so the partner's hold is not extended (audit run-2).
+      ...(!lead.visitBookedAt && { visitBookedAt: lead.otpGeneratedAt || new Date() }),
       otpExpiresAt: expiresAt(),
       otpAttempts: 0,
       otpLockedUntil: null,
@@ -608,7 +610,7 @@ async function assignLead(leadId, partnerId, adminId, ip, reason) {
     data: {
       assignedPartnerId: partnerId, status: 'ASSIGNED', assignedAt: new Date(),
       ...(lead.creditContestedAt && { creditContestedAt: null }),
-      ...(clearVisit && { siteVisitScheduledAt: null, siteVisitOTP: null, otpGeneratedAt: null, otpExpiresAt: null, otpAttempts: 0, otpLockedUntil: null }),
+      ...(clearVisit && { siteVisitScheduledAt: null, visitBookedAt: null, siteVisitOTP: null, otpGeneratedAt: null, otpExpiresAt: null, otpAttempts: 0, otpLockedUntil: null }),
     },
   });
   if (isReassign) {
@@ -3325,9 +3327,22 @@ async function updateVideoTour(id, { assignedTo, videoUrl, scheduledAt, adminNot
     if (!assignee) throw new ApiError(400, 'assignedTo must be an internal staff (admin) account');
   }
 
+  // Security audit run-2: the edit form sends the stored (signed) video link back on every save. The same link is ignored (it does
+  // not re-mark the tour completed); a new one must be a video-tours/ upload or an outside link, never another private file, which the
+  // response middleware would otherwise hand back freshly signed.
+  let newVideoUrl = videoUrl;
+  if (videoUrl !== undefined) {
+    const { unsignUrl, isPrivateUrl } = require('../../lib/signedUrls');
+    const plain = typeof videoUrl === 'string' ? unsignUrl(videoUrl) : videoUrl;
+    if (plain && tour.videoUrl && plain === unsignUrl(tour.videoUrl)) newVideoUrl = undefined;
+    else if (plain && isPrivateUrl(plain) && !new URL(plain).pathname.startsWith('/video-tours/')) {
+      throw new ApiError(400, 'This cannot be a link to a private Realtydoor file', { code: 'PRIVATE_LINK' });
+    } else newVideoUrl = plain;
+  }
+
   const data = {};
   if (assignedTo !== undefined) { data.assignedTo = assignedTo; data.status = 'ASSIGNED'; }
-  if (videoUrl    !== undefined) { data.videoUrl   = videoUrl;   data.status = 'COMPLETED'; data.completedAt = new Date(); }
+  if (newVideoUrl !== undefined) { data.videoUrl   = newVideoUrl; data.status = 'COMPLETED'; data.completedAt = new Date(); }
   if (scheduledAt !== undefined) data.scheduledAt = new Date(scheduledAt);
   if (adminNote   !== undefined) data.adminNote   = adminNote;
   if (status      !== undefined) data.status      = status;

@@ -29,8 +29,11 @@ async function runOnce() {
 
   if (stale.length === 0) return { escalated: 0 };
 
-  const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
-  const adminIds = admins.map((a) => a.id);
+  // Security audit run-2: the amount and the escrow link go only to staff who may see the escrow page (FINANCE or FINANCE_VIEW, or an
+  // unscoped / super admin), not to SALES-only or RECEPTION-only staff.
+  const { holdsPermission } = require('../middleware/requirePermission');
+  const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true, role: true, staffRole: true, adminPermissions: true } });
+  const adminIds = admins.filter((a) => holdsPermission(a, ['FINANCE', 'FINANCE_VIEW'])).map((a) => a.id);
 
   for (const escrow of stale) {
     if (adminIds.length > 0) {

@@ -19,20 +19,27 @@ const NO_SHOW_GRACE_DAYS = 7;
 // leads.scheduleVisit.unbounded-future-slot-extends-buyer-hold: a future siteVisitScheduledAt used to win Math.max, so the
 // 30-day clock ran from a date the partner picked (2099 held the buyer for ever).
 // - siteVisitScheduledAt is the one date the partner chooses. While it is still ahead it is left out (clamping it to now
-//   would keep the clock at zero until the slot). The booking itself still counts through otpGeneratedAt, set when it is made.
+//   would keep the clock at zero until the slot). The booking itself still counts through visitBookedAt (below).
 // - Every other stamp is written by the server when the event happens, so one a little ahead of `now` is clock skew: it is
 //   clamped to `now` and still counts as recent.
+// Follow-up (rebooking variant): otpGeneratedAt is reset by every move of the visit and every resent code, so moving the visit
+// every few days kept the buyer held with no real visit. The booking now counts through visitBookedAt, set once when the visit is
+// first booked and kept when it is moved (otpGeneratedAt only for older rows that have no visitBookedAt). A slot that has passed
+// counts at most VISIT_SLOT_COUNTS_DAYS after that booking, so letting a slot pass and moving it again does not restart the clock either.
+const VISIT_SLOT_COUNTS_DAYS = 7; // = MAX_VISIT_AHEAD_DAYS in leads.validator: the latest slot a first booking can have
 function lastActivity(lead, now = new Date()) {
   const nowMs = new Date(now).getTime();
   const attended = !!(lead.otpVerifiedAt || lead.visitOutcomeAt);
   const bookedCounts = attended || !lead.visitNoShowConfirmedAt;
+  const bookedAt = lead.visitBookedAt || lead.otpGeneratedAt || null;
   const slot = bookedCounts && lead.siteVisitScheduledAt ? new Date(lead.siteVisitScheduledAt).getTime() : null;
   const stamps = [
-    lead.createdAt, lead.assignedAt, bookedCounts ? lead.otpGeneratedAt : null,
+    lead.createdAt, lead.assignedAt, bookedCounts ? bookedAt : null,
     lead.otpVerifiedAt, lead.visitOutcomeAt, lead.closedAt, lead.buyerSignedUpAt,
     ...(lead.escrowTransactions || []).flatMap((e) => [e.createdAt, e.heldAt, e.releasedAt]),
   ].filter(Boolean).map((d) => Math.min(new Date(d).getTime(), nowMs));
-  if (slot !== null && slot <= nowMs) stamps.push(slot);
+  // Only a slot that has really passed counts, and then no later than a week after the booking.
+  if (slot !== null && slot <= nowMs) stamps.push(bookedAt ? Math.min(slot, new Date(bookedAt).getTime() + VISIT_SLOT_COUNTS_DAYS * DAY_MS) : slot);
   // createdAt is always set for a real lead, so this is never empty; fall back to now rather than -Infinity.
   return stamps.length ? Math.max(...stamps) : nowMs;
 }

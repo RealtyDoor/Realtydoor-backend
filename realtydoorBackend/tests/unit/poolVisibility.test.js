@@ -22,6 +22,7 @@ const ALLOWED = {
   'modules/users/users.service.js': 'the claim lookups carry LIVE_LEADS in an AND list',
   'modules/telephony/telephony.service.js': 'a phone call is matched to the lead by number, pool leads included: the calling list is what makes the calls',
   'modules/wati/whatsappInbox.service.js': 'name search in the staff inbox only',
+  'modules/admin/leadPool.service.js': 'reads the pool leads a manager picked by id (the phone is only for the do-not-contact check)',
 };
 
 test('every lead lookup by phone leaves out the pool, or is on the reviewed list', () => {

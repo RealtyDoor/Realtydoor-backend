@@ -82,13 +82,24 @@ async function main() {
       return console.log(`Removed ${r.count} leads.`);
     }
     const rows = await readRows(file);
+    // Security audit run-2: phone -> the earliest opt-out date (a cleared mark, null, is not an opt-out). The imported lead carries
+    // the mark itself, so every guard that reads the lead's own doNotContactAt (calling, WhatsApp, partner visit) holds after release.
+    const earliestOptOut = (marked) => {
+      const m = new Map();
+      for (const l of marked) {
+        if (!l.buyerPhone || !l.doNotContactAt) continue;
+        const cur = m.get(l.buyerPhone);
+        if (!cur || l.doNotContactAt < cur) m.set(l.buyerPhone, l.doNotContactAt);
+      }
+      return m;
+    };
     const [existing, dnc, everyone] = await Promise.all([
       prisma.lead.findMany({ where: { poolBatch: { isSet: true } }, select: { intakeAnswers: true } }),
-      prisma.lead.findMany({ where: { doNotContactAt: { isSet: true } }, select: { buyerPhone: true } }),
+      prisma.lead.findMany({ where: { doNotContactAt: { isSet: true } }, select: { buyerPhone: true, doNotContactAt: true } }),
       prisma.lead.findMany({ select: { buyerPhone: true } }),
     ]);
     const existingKeys = new Set(existing.map((l) => l.intakeAnswers && l.intakeAnswers.import_key).filter(Boolean));
-    const plan = planBulk(rows, { preset: presetFor(batch), existingKeys, doNotContact: new Set(dnc.map((l) => l.buyerPhone)), knownPhones: new Set(everyone.map((l) => l.buyerPhone).filter(Boolean)), batch });
+    const plan = planBulk(rows, { preset: presetFor(batch), existingKeys, doNotContact: earliestOptOut(dnc), knownPhones: new Set(everyone.map((l) => l.buyerPhone).filter(Boolean)), batch });
     printReport(plan, batch);
     if (!APPLY) return console.log('\nDry run: nothing was written. Add --apply --confirm-host <host> to write.');
 

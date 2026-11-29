@@ -24,7 +24,8 @@ async function returnPartnerLeadsToPool(partnerId, adminId, ip, why) {
       where: { id: l.id },
       data: {
         assignedPartnerId: null, status: 'UNASSIGNED', assignedAt: null,
-        ...(check.clearVisit && { siteVisitScheduledAt: null, siteVisitOTP: null, otpGeneratedAt: null, otpExpiresAt: null, otpAttempts: 0, otpLockedUntil: null }),
+        // visitBookedAt goes with the cancelled visit (security audit run-2, 28 Nov 2026, rebooking variant).
+        ...(check.clearVisit && { siteVisitScheduledAt: null, visitBookedAt: null, siteVisitOTP: null, otpGeneratedAt: null, otpExpiresAt: null, otpAttempts: 0, otpLockedUntil: null }),
       },
     });
     await createAuditLog({
