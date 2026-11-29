@@ -4,7 +4,8 @@ const logger = require('../../lib/logger');
 const { LIVE_PARTNER, listingOwnerBlocker } = require('../../lib/partnerStanding');
 const { withKeyLock } = require('../../lib/keyLock');
 const { isTrustedMediaUrl } = require('../../lib/trustedUrl');
-const { isAllowedTicketPhotoLink } = require('./users.validator');
+const { isAllowedTicketPhotoLink, ticketPhotoOwner } = require('./users.validator');
+const { isPrivateFileLink } = require('../../lib/signedUrls');
 const otpAuth = require('../../lib/otpAuth');
 const escrowService = require('../escrow/escrow.service');
 const { isPhoneUniqueViolation } = require('../../lib/phoneUtils');
@@ -878,18 +879,32 @@ async function getSubscriptions(userId) {
 // list another person's private file (kyc/, documents/, visits/ ...) and every answer would hand back a signed link to it. A private
 // link must be a ticket upload (tickets/<name>); checked here too, not only in the validator, because this is the last stop before
 // the link is stored.
-function assertOwnPhotoLinks(photos) {
+// 29 Nov 2026: photos are uploaded to tickets/<buyer id>/ (uploadTicketPhotos), so a private ticket link must also be in the
+// sender's own folder. Another buyer's ticket photo is refused even if its link is known.
+function assertOwnPhotoLinks(userId, photos) {
   if (photos != null && !Array.isArray(photos)) throw new ApiError(400, 'Photos must be a list.', { code: 'PHOTO_LINK_NOT_TRUSTED' });
   if ((photos || []).some((u) => !isTrustedMediaUrl(u))) {
     throw new ApiError(400, 'Photos must be uploaded here, not linked from another website.', { code: 'PHOTO_LINK_NOT_TRUSTED' });
   }
-  if ((photos || []).some((u) => !isAllowedTicketPhotoLink(u))) {
+  if ((photos || []).some((u) => !isAllowedTicketPhotoLink(u) || (isPrivateFileLink(u) && ticketPhotoOwner(u) !== String(userId)))) {
     throw new ApiError(400, 'Photos must be uploaded with this ticket.', { code: 'PHOTO_LINK_NOT_OWN_UPLOAD' });
   }
 }
 
+// POST /user/tickets/photos. Each file is checked against its image format (s3Upload) and stored under the buyer's own folder.
+async function uploadTicketPhotos(userId, files) {
+  if (!/^[a-f0-9]{24}$/.test(String(userId))) throw new ApiError(400, 'Photos could not be saved.', { code: 'PHOTO_OWNER_INVALID' });
+  const { s3Upload } = require('../../lib/fileUpload');
+  const urls = [];
+  for (const f of files) {
+    const { url } = await s3Upload(f.buffer, `tickets/${userId}`, f.originalname, f.mimetype);
+    urls.push(url);
+  }
+  return urls;
+}
+
 async function raiseTicket(userId, subscriptionId, data) {
-  assertOwnPhotoLinks(data.photos);
+  assertOwnPhotoLinks(userId, data.photos);
   // Services aren't live yet — most tickets today have no subscription at
   // all. Only run the ownership/active checks when one was actually sent;
   // the 404-for-someone-else's-subscription behaviour is unchanged when it is.
@@ -1007,7 +1022,7 @@ async function getTicketComments(userId, ticketId) {
 async function addTicketComment(userId, ticketId, { text, photos }) {
   const ticket = await prisma.serviceTicket.findFirst({ where: { id: ticketId, userId } });
   if (!ticket) throw new ApiError(404, 'Ticket not found');
-  assertOwnPhotoLinks(photos);
+  assertOwnPhotoLinks(userId, photos);
   // Audit Nov 2026 (U7). Each note rings every admin, so a ticket takes at most 100 from the buyer.
   const mine = await prisma.ticketComment.count({ where: { ticketId, authorRole: 'USER' } });
   if (mine >= 100) throw new ApiError(429, 'This ticket has reached its limit of notes. Please wait for our reply.', { code: 'TICKET_NOTE_LIMIT' });
@@ -1184,7 +1199,7 @@ module.exports = {
   updateConsent,
   getConsentState, getPrivacyState, withdrawConsent, requestAccountDeletion, cancelAccountDeletion,
   getDocuments, uploadDocument, deleteDocument, getSubscriptions,
-  raiseTicket, getMyTickets, getMyTicketById, verifyTicket,
+  uploadTicketPhotos, raiseTicket, getMyTickets, getMyTicketById, verifyTicket,
   reopenTicket, withdrawTicket, getTicketComments, addTicketComment,
   createLoanApplication, getMyLoanApplications, getLoanApplicationById, getLoanEligibilityForUser,
   requestVideoTour, getMyVideoTours,

@@ -10,11 +10,22 @@ const profileText = (schema) => schema.refine((v) => !isPrivateFileLink(v), { me
 
 // Security audit run-2 (28 Nov 2026), users.tickets.photo-links-not-own-uploads. Every answer signs any private file link of our
 // bucket, and admins open ticket photos, so a buyer who put someone's KYC or document link in `photos` got a fresh signed link to it.
-// Ticket evidence is stored flat as tickets/<random name> (lib/fileUpload.js ticketEvidenceUploader), so a private link is allowed
-// only when it is one of those; every other private folder (kyc/, documents/, visits/ ...) is refused. Public links (listing images,
-// or a host in TRUSTED_MEDIA_HOSTS) are still checked by the service. Uploads are not recorded per buyer, so this cannot yet prove
-// that the ticket file is the buyer's own.
+// Ticket photos are stored as tickets/<buyer id>/<random name> (POST /user/tickets/photos), so a private link is allowed here only
+// in that shape; every other private folder (kyc/, documents/, visits/ ...) is refused. That the <buyer id> is the sender's own is
+// checked by the service (assertOwnPhotoLinks), which knows who is asking. Public links (listing images, or a host in
+// TRUSTED_MEDIA_HOSTS) are still checked by the service.
 const TICKET_PHOTO_MESSAGE = 'Photos must be uploaded with this ticket';
+function ticketPhotoOwner(value) {
+  if (typeof value !== 'string') return null;
+  let u;
+  try { u = new URL(unsignUrl(value)); } catch { return null; }
+  let key;
+  try { key = decodeURIComponent(u.pathname.slice(1)); } catch { return null; }
+  const parts = key.split('/');
+  if (parts.length !== 3 || parts[0] !== 'tickets' || !/^[a-f0-9]{24}$/.test(parts[1])) return null;
+  if (!/^[A-Za-z0-9-]+\.[a-z0-9]+$/.test(parts[2])) return null;
+  return parts[1];
+}
 function isAllowedTicketPhotoLink(value) {
   if (typeof value !== 'string') return false;
   let u;
@@ -26,7 +37,7 @@ function isAllowedTicketPhotoLink(value) {
   const parts = key.split('/');
   if (parts.includes('..') || parts.includes('.')) return false; // tickets%2F..%2Fkyc%2F... style names
   if (!isPrivateFileLink(value)) return true; // a public file of ours (a listing image)
-  return parts.length === 2 && parts[0] === 'tickets' && parts[1] !== '' && parts[1] !== '..' && parts[1] !== '.';
+  return ticketPhotoOwner(value) !== null;
 }
 const ticketPhotos = z.array(z.string().url().refine(isAllowedTicketPhotoLink, { message: TICKET_PHOTO_MESSAGE })).max(10).optional();
 
@@ -198,6 +209,7 @@ module.exports = {
   uploadDocumentSchema,
   raiseTicketSchema,
   isAllowedTicketPhotoLink,
+  ticketPhotoOwner,
   createLoanSchema,
   updateProfileSchema,
   requestVideoTourSchema,

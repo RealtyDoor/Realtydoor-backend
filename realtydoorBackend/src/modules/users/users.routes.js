@@ -4,7 +4,7 @@ const { authenticate } = require('../../middleware/auth');
 const { requireUser } = require('../../middleware/requireRole');
 const { requireOnboarded } = require('../../middleware/requireOnboarded');
 const { requirePhone } = require('../../middleware/requirePhone');
-const { userDocUploader } = require('../../lib/fileUpload');
+const { userDocUploader, buildMulter, IMAGE_FORMATS } = require('../../lib/fileUpload');
 const { userUploadLimiter, otpLimiter, perUserLimiter, perUserPhoneOtpLimiter, privacyActionLimiter, supportTicketLimiter } = require('../../middleware/rateLimiter');
 const { validateObjectId } = require('../../middleware/validateObjectId');
 
@@ -87,6 +87,8 @@ router.get('/subscriptions', ctrl.getSubscriptions);
 // Tickets
 router.get('/tickets',              ctrl.getMyTickets);
 router.get('/tickets/:id',          ctrl.getMyTicketById);
+// Ticket photos: uploaded first (up to 3 images, 10 MB each), then their links are sent with the ticket or a comment.
+router.post('/tickets/photos',      requirePhone, userUploadLimiter, buildMulter(IMAGE_FORMATS).array('photos', 3), ctrl.uploadTicketPhotos);
 router.post('/tickets',             requirePhone, supportTicketLimiter, ctrl.raiseTicket);
 router.patch('/tickets/:id/verify', ctrl.verifyTicket);
 router.patch('/tickets/:id/reopen', ctrl.reopenTicket);

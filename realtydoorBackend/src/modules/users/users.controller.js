@@ -222,6 +222,17 @@ async function getSubscriptions(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// Stores each photo under tickets/<this buyer's id>/, which is the only private folder a ticket or comment accepts from this buyer
+// (users.service.js assertOwnPhotoLinks). The answer's links come back signed; send them as they are with the ticket.
+async function uploadTicketPhotos(req, res, next) {
+  try {
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (!files.length) throw new ApiError(400, 'Choose at least one photo.', { code: 'PHOTO_REQUIRED' });
+    const urls = await service.uploadTicketPhotos(req.user.id, files);
+    created(res, { urls }, 'Photos uploaded');
+  } catch (err) { next(err); }
+}
+
 async function raiseTicket(req, res, next) {
   try {
     const data = raiseTicketSchema.parse(req.body);
@@ -365,7 +376,7 @@ module.exports = {
   cancelAccountDeletion,
   getClaimableLeads, claimLead,
   getDocuments, uploadDocument, deleteDocument, getSubscriptions,
-  raiseTicket, getMyTickets, getMyTicketById, verifyTicket,
+  uploadTicketPhotos, raiseTicket, getMyTickets, getMyTicketById, verifyTicket,
   reopenTicket, withdrawTicket, getTicketComments, addTicketComment,
   createLoanApplication, getMyLoanApplications, getLoanApplicationById, getLoanEligibility,
   requestVideoTour, getMyVideoTours,

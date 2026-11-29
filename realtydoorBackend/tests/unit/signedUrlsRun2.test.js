@@ -153,7 +153,7 @@ describe('other typed text in users.validator refuses a whole private link', () 
     ['requestDeletionSchema', { confirm: true, reason: plainKyc }],
   ])('%s refuses %j', (name, body) => expect(v[name].safeParse(body).success).toBe(false));
   test('control: ordinary text still passes, and ticket photos are left alone', () => {
-    expect(v.raiseTicketSchema.safeParse({ subject: 'Leaking tap', description: 'Kitchen tap leaks at night', photos: [`${host}/tickets/a.png`] }).success).toBe(true);
+    expect(v.raiseTicketSchema.safeParse({ subject: 'Leaking tap', description: 'Kitchen tap leaks at night', photos: [`${host}/tickets/aaaaaaaaaaaaaaaaaaaaaaaa/a.png`] }).success).toBe(true);
     expect(v.ticketCommentSchema.safeParse({ text: 'See https://example.com/a for the plumber' }).success).toBe(true);
   });
 });
