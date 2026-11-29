@@ -1,3 +1,4 @@
+globalThis.__ALLOW_TEST_SENDS__ = true; // the transport is mocked in this file, so the send path may run (see lib/email.js, lib/wati.js)
 // Partners (and buyers) are told where to sign in, in the welcome and KYC-verified emails.
 const mockSendMail = jest.fn().mockResolvedValue({ messageId: 'x', accepted: ['a@b.c'] });
 jest.mock('nodemailer', () => ({ createTransport: () => ({ sendMail: mockSendMail }) }));

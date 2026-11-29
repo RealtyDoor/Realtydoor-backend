@@ -1,3 +1,4 @@
+globalThis.__ALLOW_TEST_SENDS__ = true; // the transport is mocked in this file, so the send path may run (see lib/email.js, lib/wati.js)
 // The 19 emails about a buyer's or partner's own activity, re-skinned in the branded layout (Nov 2026). A pure re-skin: same subjects, same money
 // wording, same preferences. These tests pin that, and that nothing a person typed can inject markup.
 const mockSendMail = jest.fn().mockResolvedValue({ messageId: 'm1', accepted: ['a@b.c'] });

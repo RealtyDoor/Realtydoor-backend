@@ -21,6 +21,10 @@ function normalizePhone(p) {
 }
 function isRecipientAllowed(phone, env = process.env) {
   if (env.NODE_ENV === 'production') return true;
+  // 29 Nov 2026: a unit-test run (Jest sets NODE_ENV=test) never reaches a real person. A test of the KYC rejection used to send a
+  // real email to a@x.com through the Gmail account in .env, which bounced to the owner. A test that mocks the transport and wants the
+  // send path sets globalThis.__ALLOW_TEST_SENDS__ = true itself (a test-only flag, not a setting).
+  if (env.NODE_ENV === 'test' && !globalThis.__ALLOW_TEST_SENDS__) return false;
   const list = String(env.WATI_ALLOWED_NUMBERS || '').split(',').map(normalizePhone).filter(Boolean);
   if (list.length === 0) return true;
   return list.includes(normalizePhone(phone));

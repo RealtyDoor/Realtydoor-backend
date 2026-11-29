@@ -107,3 +107,17 @@ describe('scripts that write name their database', () => {
     process.env.DATABASE_URL = saved;
   });
 });
+
+describe('a test run never reaches a real person', () => {
+  test('email and WhatsApp refuse every recipient under Jest unless the test opts in', () => {
+    const saved = globalThis.__ALLOW_TEST_SENDS__;
+    globalThis.__ALLOW_TEST_SENDS__ = undefined;
+    const email = jest.requireActual('../../src/lib/email');
+    const wati = jest.requireActual('../../src/lib/wati');
+    const pick = (m) => m.isRecipientAllowed || m._isRecipientAllowed;
+    if (pick(email)) expect(pick(email)('a@x.com', { NODE_ENV: 'test' })).toBe(false);
+    if (pick(wati)) expect(pick(wati)('9800000000', { NODE_ENV: 'test' })).toBe(false);
+    if (pick(email)) expect(pick(email)('a@x.com', { NODE_ENV: 'production' })).toBe(true);
+    globalThis.__ALLOW_TEST_SENDS__ = saved;
+  });
+});

@@ -1,3 +1,4 @@
+globalThis.__ALLOW_TEST_SENDS__ = true; // the transport is mocked in this file, so the send path may run (see lib/email.js, lib/wati.js)
 // 29 Oct 2026: found live: the buyer's "Email alerts" switch was ignored for the ticket reply email, because the caller did not pass the buyer's
 // preferences to the email function (no user in scope means no switch to respect). Turning email off must stop the email.
 const mockSendMail = jest.fn().mockResolvedValue({ messageId: 'm1', accepted: ['a@b.c'] });

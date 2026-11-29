@@ -1,3 +1,4 @@
+globalThis.__ALLOW_TEST_SENDS__ = true; // the transport is mocked in this file, so the send path may run (see lib/email.js, lib/wati.js)
 // The WhatsApp and email messages added on 28 Oct 2026 (refund and cancel, token held, tax invoice needed, visit
 // scheduled, ticket and dispute updates, video tour, payout processed, visit reminder).
 

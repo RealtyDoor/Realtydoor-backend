@@ -1,3 +1,4 @@
+globalThis.__ALLOW_TEST_SENDS__ = true; // the transport is mocked in this file, so the send path may run (see lib/email.js, lib/wati.js)
 // Security audit run-2 (28 Nov 2026), finding wati-log-persists-otp-parameters: one-time codes (sign-in, site visit, commission voucher)
 // were stored in the WhatsApp delivery log and chat thread and returned to CONTENT / LEADS staff, who could then sign in as a buyer or
 // partner. Codes must now be hidden when stored and when read; WATI itself still receives the real code.

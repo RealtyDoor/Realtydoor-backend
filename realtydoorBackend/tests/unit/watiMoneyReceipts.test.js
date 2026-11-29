@@ -1,3 +1,4 @@
+globalThis.__ALLOW_TEST_SENDS__ = true; // the transport is mocked in this file, so the send path may run (see lib/email.js, lib/wati.js)
 // 7 Nov 2026: the privacy spec and the template catalogue say money receipts and refunds are TRANSACTIONAL ("always sent, whatever the
 // buyer's WhatsApp switch says"), but notifyUser sent every template as OPERATIONAL, so a buyer with WhatsApp turned off got no refund or
 // receipt message. Money templates now go out whatever the switch says; everything else still respects it.
