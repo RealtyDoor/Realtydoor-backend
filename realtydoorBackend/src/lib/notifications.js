@@ -13,6 +13,8 @@ const CATEGORY_BY_TYPE = {
   LEAD_DROPPED: 'LEADS',
   OTP_OVERRIDE_REQUESTED: 'LEADS',
   DEAL_CLOSED: 'LEADS',
+  // Reception (6 Dec 2026): the broker's buyer has checked in at the desk.
+  BUYER_ARRIVED: 'LEADS',
   ESCROW_HELD: 'ESCROW',
   ESCROW_RELEASED: 'ESCROW',
   ESCROW_REFUNDED: 'ESCROW',

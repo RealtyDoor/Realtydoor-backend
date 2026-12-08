@@ -73,6 +73,16 @@ const receptionVisitLimiter = rateLimit({
   message: rateLimitMessage('Too many failed entries in the last hour. Try again later or ask an admin.'),
 });
 
+// Walk-in phone check at the reception desk (6 Dec 2026). Every check counts, found or not: a full phone number answers with a name,
+// so this caps how many numbers one receptionist can try (a busy desk sees a few dozen walk-ins a day, not 60 an hour).
+const receptionPhoneCheckLimiter = rateLimit({
+  ...BASE,
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  keyGenerator: (req) => req.user?.id || req.ip,
+  message: rateLimitMessage('Too many phone checks in the last hour. Record the walk-in without checking, or ask an admin.'),
+});
+
 // Audit Nov 2026 (L5). Booking a visit sends the buyer a WhatsApp code. A busy partner books many visits, so this is wider than
 // otpLimiter; the one-a-minute gap per lead (leads.service assertVisitAction) is what protects a single buyer.
 const visitBookingLimiter = rateLimit({
@@ -249,7 +259,7 @@ const webhookLimiter = rateLimit({
 });
 
 module.exports = {
-  userUploadLimiter, receptionVisitLimiter, paymentStartLimiter, paymentVerifyLimiter, webhookLimiter,
+  userUploadLimiter, receptionVisitLimiter, receptionPhoneCheckLimiter, paymentStartLimiter, paymentVerifyLimiter, webhookLimiter,
   makePublicFormLimiter, publicFormLimiter,
   documentLimiter, localitySuggestLimiter,
   defaultLimiter, perUserLimiter, otpLimiter, visitBookingLimiter, authLimiter, uploadLimiter, searchLimiter,
