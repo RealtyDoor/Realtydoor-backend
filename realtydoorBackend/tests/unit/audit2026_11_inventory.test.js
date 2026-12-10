@@ -77,7 +77,7 @@ describe('admin status change', () => {
     const r = await inv.setStatus('u1', { status: 'SOLD', reason: 'sold on call' }, 'ad', '1.1.1.1');
     expect(prisma.projectUnit.updateMany).toHaveBeenCalledWith({ where: { id: 'u1', status: 'AVAILABLE' }, data: { status: 'SOLD' } });
     expect(audit.createAuditLog.mock.calls[0][0]).toMatchObject({ action: 'INVENTORY_UNIT_STATUS', reason: 'sold on call', before: { status: 'AVAILABLE' }, after: { status: 'SOLD' } });
-    expect(prisma.property.updateMany.mock.calls[0][0]).toEqual({ where: { projectId: 'p1', propertyType: 'NEW_PROJECT' }, data: { totalUnits: 10, unitsLeft: 4 } });
+    expect(prisma.property.updateMany.mock.calls[0][0]).toEqual({ where: { projectId: 'p1', propertyType: { in: ['NEW_PROJECT', 'PLOT'] } }, data: { totalUnits: 10, unitsLeft: 4 } });
     expect(r.status).toBe('SOLD');
   });
   test('an invoiced sold unit stays sold', async () => {
@@ -107,6 +107,11 @@ describe('listing figures follow the units', () => {
     prisma.projectUnit.count.mockResolvedValue(0);
     await inv.syncProjectListingFigures('p1');
     expect(prisma.property.updateMany).not.toHaveBeenCalled();
+  });
+  test('new project and plot listings both take the counts (10 Dec 2026)', async () => {
+    prisma.projectUnit.count.mockResolvedValueOnce(12).mockResolvedValueOnce(5);
+    await inv.syncProjectListingFigures('p1');
+    expect(prisma.property.updateMany).toHaveBeenCalledWith({ where: { projectId: 'p1', propertyType: { in: ['NEW_PROJECT', 'PLOT'] } }, data: { totalUnits: 12, unitsLeft: 5 } });
   });
   test('a database error never escapes', async () => {
     prisma.projectUnit.count.mockRejectedValue(new Error('db'));

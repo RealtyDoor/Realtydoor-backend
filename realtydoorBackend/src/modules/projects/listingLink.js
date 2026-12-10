@@ -72,6 +72,8 @@ async function linkListing(propertyId, { projectId } = {}, adminId, ip) {
     adminId, action: 'LISTING_PROJECT_LINKED', targetType: 'Property', targetId: propertyId,
     before: { projectId: null }, after: { projectId: project.id, createdProject: created }, ipAddress: ip,
   });
+  // Linking to a project that already has units gives the listing its counts at once (10 Dec 2026).
+  await require('./inventory.service').syncProjectListingFigures(project.id);
   return { projectId: project.id, title: project.title, created };
 }
 

@@ -22,7 +22,7 @@ const EXPORT_MAX = 5000;
 const BULK_MAX = 200;
 const IMPORT_MAX = 500;
 
-// A "New project" listing carries total and left-over unit counts that used to be typed by hand and drifted from the real
+// A "New project" or plot listing carries (plots added 10 Dec 2026, owner) total and left-over unit counts that used to be typed by hand and drifted from the real
 // inventory. When a project's units change, the listings linked to that project take their counts from the unit rows.
 // Never throws: the unit change has already happened, and a stale count heals on the next change.
 async function syncProjectListingFigures(projectId) {
@@ -32,7 +32,7 @@ async function syncProjectListingFigures(projectId) {
       prisma.projectUnit.count({ where: { projectId, status: 'AVAILABLE' } }),
     ]);
     if (!total) return;
-    await prisma.property.updateMany({ where: { projectId, propertyType: 'NEW_PROJECT' }, data: { totalUnits: total, unitsLeft: available } });
+    await prisma.property.updateMany({ where: { projectId, propertyType: { in: ['NEW_PROJECT', 'PLOT'] } }, data: { totalUnits: total, unitsLeft: available } });
     cacheDel(CACHE_KEYS.FEATURED_PROPERTIES);
   } catch (err) {
     logger.warn('[Inventory] could not update the listing figures', { projectId, error: err.message });

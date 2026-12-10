@@ -4,6 +4,7 @@ jest.mock('../../src/lib/prisma', () => ({
   project: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn(), findMany: jest.fn() },
   user: { findUnique: jest.fn() },
 }));
+jest.mock('../../src/modules/projects/inventory.service', () => ({ syncProjectListingFigures: jest.fn().mockResolvedValue() }));
 jest.mock('../../src/lib/auditLog', () => ({ createAuditLog: jest.fn().mockResolvedValue({}) }));
 const fs = require('fs');
 const path = require('path');
