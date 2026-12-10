@@ -127,6 +127,14 @@ describe('converting', () => {
     expect(prisma.user.findFirst.mock.calls[0][0].where).toMatchObject({ role: 'PARTNER' });
     expect(createProperty).not.toHaveBeenCalled();
   });
+  test('Realtydoor itself can own the listing: the converting admin account, never another user (10 Dec 2026)', async () => {
+    prisma.onboardingRequest.findUnique.mockResolvedValue(ready());
+    prisma.user.findFirst.mockResolvedValue({ id: 'a1', name: 'Info Realtydoor' });
+    const out = await service.convertToListing('a1', 'r1', { ownedByRealtydoor: true, partnerId: 'p9' }, '1.1.1.1');
+    expect(prisma.user.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'a1', role: 'ADMIN' });
+    expect(createProperty.mock.calls[0][1]).toBe('a1');
+    expect(out.partnerName).toBe('Realtydoor');
+  });
   test('incomplete details are refused with the list, before any file is copied', async () => {
     prisma.onboardingRequest.findUnique.mockResolvedValue(ready({ data: { locality: 'Hebbal' } }));
     const err = await service.convertToListing('a1', 'r1', { partnerId: 'p1' }).catch((e) => e);

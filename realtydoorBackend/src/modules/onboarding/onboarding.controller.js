@@ -34,7 +34,12 @@ const updateSchema = z.object({
   convertedToId: optional(z.string().trim().max(60)),
 });
 
-const convertSchema = z.object({ partnerId: z.string().regex(/^[a-f\d]{24}$/i, 'Choose a partner'), createProject: z.boolean().optional() });
+// Either a partner owns the listing, or Realtydoor itself does (ownedByRealtydoor: the converting admin's account, 10 Dec 2026).
+const convertSchema = z.object({
+  partnerId: z.string().regex(/^[a-f\d]{24}$/i, 'Choose a partner').optional(),
+  ownedByRealtydoor: z.boolean().optional(),
+  createProject: z.boolean().optional(),
+}).refine((b) => b.ownedByRealtydoor || b.partnerId, { message: 'Choose a partner, or list it under Realtydoor', path: ['partnerId'] });
 const noteSchema = z.object({ text: z.string().trim().min(1).max(2000) });
 const reopenSchema = z.object({ expiresInDays: z.number().int().min(1).max(f.MAX_EXPIRY_DAYS).optional() });
 

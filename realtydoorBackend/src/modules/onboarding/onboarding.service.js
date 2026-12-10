@@ -346,14 +346,18 @@ async function convertToListing(adminId, id, opts, ip) {
   return locked.value;
 }
 
-async function convertToListingLocked(adminId, id, { partnerId, createProject = false }, ip) {
+async function convertToListingLocked(adminId, id, { partnerId, ownedByRealtydoor = false, createProject = false }, ip) {
   const row = await prisma.onboardingRequest.findUnique({ where: { id } });
   if (!row) throw new ApiError(404, 'Onboarding request not found');
   // Checked on the link to the listing as well as the status, so a request that was somehow moved back can never make a second listing.
   if (row.status === 'CONVERTED' || row.convertedToId) throw new ApiError(409, 'This one has already become a listing.', { code: 'ALREADY_CONVERTED', propertyId: row.convertedToId });
   if (!CONVERTIBLE.includes(row.status)) throw new ApiError(409, 'Move it to "Ready to list" first, once the details are agreed.', { code: 'NOT_READY' });
   const partner = await prisma.user.findFirst({
-    where: { id: partnerId, role: 'PARTNER', OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] },
+    // Realtydoor's own listing (owner, 10 Dec 2026): owned by the converting admin's account, like the seed listings.
+    // Such a listing is public while that staff account is in good standing (lib/partnerStanding LIVE_PARTNER).
+    where: ownedByRealtydoor
+      ? { id: adminId, role: 'ADMIN', OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] }
+      : { id: partnerId, role: 'PARTNER', OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] },
     select: { id: true, name: true, isSuspended: true },
   });
   if (!partner) throw new ApiError(400, 'Choose the partner account that will own this listing.', { code: 'PARTNER_REQUIRED' });
@@ -406,9 +410,9 @@ async function convertToListingLocked(adminId, id, { partnerId, createProject = 
     where: { id },
     data: { status: 'CONVERTED', convertedToType: 'PROPERTY', convertedToId: property.id, tokenEnc: null, lastSavedAt: new Date(), ...(notes && { adminNotes: notes }) },
   });
-  await audit(adminId, 'ONBOARDING_CONVERTED', id, { propertyId: property.id, partnerId: partner.id, ...(project && { projectId: project.id }) }, ip);
+  await audit(adminId, 'ONBOARDING_CONVERTED', id, { propertyId: property.id, partnerId: partner.id, ...(ownedByRealtydoor && { ownedByRealtydoor: true }), ...(project && { projectId: project.id }) }, ip);
   const statusEmailSent = tellSenderStatus('CONVERTED', row);
-  return { statusEmailSent, propertyId: property.id, slug: property.slug, partnerName: partner.name, ...(project && { projectId: project.id }) };
+  return { statusEmailSent, propertyId: property.id, slug: property.slug, partnerName: ownedByRealtydoor ? 'Realtydoor' : partner.name, ...(project && { projectId: project.id }) };
 }
 
 module.exports = {

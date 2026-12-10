@@ -26,7 +26,7 @@ const f = require('../../src/lib/onboardingForm');
 
 const base = (over = {}) => ({
   id: 'r1', propertyType: 'NEW_PROJECT', title: 'Vrunda City', contactName: 'Ramesh Kumar', contactPhone: '+919800000001', contactEmail: 'ramesh@example.com',
-  contactRole: null, status: 'SENT', data: {}, documents: [], adminNotes: [], expiresAt: new Date('2026-12-01T00:00:00Z'), createdAt: new Date(), updatedAt: new Date(), ...over,
+  contactRole: null, status: 'SENT', data: {}, documents: [], adminNotes: [], expiresAt: new Date(Date.now() + 30 * 86400000), createdAt: new Date(), updatedAt: new Date(), ...over,
 });
 const flush = () => new Promise((r) => setImmediate(r));
 
