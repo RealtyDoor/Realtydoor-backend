@@ -1,5 +1,8 @@
 // Projects at the reception desk (8 Dec 2026): live project listings and their material, read-only, never the listing papers.
-jest.mock('../../src/lib/prisma', () => ({ property: { findMany: jest.fn(), findFirst: jest.fn() } }));
+jest.mock('../../src/lib/prisma', () => ({
+  property: { findMany: jest.fn(), findFirst: jest.fn() },
+  project: { findFirst: jest.fn() }, projectUnit: { findMany: jest.fn() },
+}));
 
 const fs = require('fs');
 const path = require('path');
@@ -85,5 +88,30 @@ describe('routes', () => {
     expect(routes).toMatch(/router\.get\('\/projects\/:id', ctrl\.getProject\)/);
     expect(routes).toMatch(/router\.get\('\/projects\/:id\/brochure', ctrl\.projectBrochure\)/);
     expect(routes).not.toMatch(/router\.(post|put|patch|delete)\('\/projects/);
+  });
+});
+
+describe('units on the reception project page (8 Dec 2026)', () => {
+  const UNITS = [{ id: 'u1', unitNumber: 'P-1', status: 'AVAILABLE', price: 100 }, { id: 'u2', unitNumber: 'P-2', status: 'SOLD', price: 200 }];
+  test('a listing tied to an approved project: its units, read only, price on unsold only; the project id is not sent', async () => {
+    prisma.property.findFirst.mockResolvedValue(row({ projectId: '6b0000000000000000000009' }));
+    prisma.project.findFirst.mockResolvedValue({ id: '6b0000000000000000000009' });
+    prisma.projectUnit.findMany.mockResolvedValue(UNITS);
+    const p = await svc.getProject('6a0000000000000000000001');
+    expect(prisma.project.findFirst.mock.calls[0][0].where).toEqual({ id: '6b0000000000000000000009', publishStatus: 'APPROVED' });
+    expect(p.units.map((u) => u.price)).toEqual([100, null]);
+    expect(p).not.toHaveProperty('projectId');
+    expect(Object.keys(prisma.projectUnit.findMany.mock.calls[0][0].select)).not.toContain('share');
+  });
+  test('no project, a project not approved, or a failed read: no grid, and the page still loads', async () => {
+    prisma.property.findFirst.mockResolvedValue(row({ projectId: null }));
+    expect((await svc.getProject('6a0000000000000000000001')).units).toBeNull();
+    expect(prisma.project.findFirst).not.toHaveBeenCalled();
+    prisma.property.findFirst.mockResolvedValue(row({ projectId: '6b0000000000000000000009' }));
+    prisma.project.findFirst.mockResolvedValue(null);
+    expect((await svc.getProject('6a0000000000000000000001')).units).toBeNull();
+    prisma.project.findFirst.mockRejectedValue(new Error('db down'));
+    expect((await svc.getProject('6a0000000000000000000001')).units).toBeNull();
+    expect(prisma.projectUnit.findMany).not.toHaveBeenCalled();
   });
 });

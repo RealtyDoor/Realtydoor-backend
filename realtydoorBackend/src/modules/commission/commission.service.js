@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { withKeyLock } = require('../../lib/keyLock');
@@ -204,7 +205,7 @@ async function resolveRateCard({ propertyId, projectId, city, sellerType }) {
       // and a plain `null` filter doesn't match that — so city-level cards
       // never resolved and every lead fell through to the platform default.
       where: {
-        city: { equals: city, mode: 'insensitive' },
+        city: { equals: literal(city), mode: 'insensitive' },
         OR: [{ propertyId: { isSet: false } }, { propertyId: null }],
         AND: [{ OR: [{ projectId: { isSet: false } }, { projectId: null }] }],
         sellerType,
@@ -1167,7 +1168,7 @@ async function getLeadTermsHistory(leadId) {
 async function listRateCards(filters, skip, limit) {
   const where = {};
   if (filters.sellerType) where.sellerType = filters.sellerType;
-  if (filters.city) where.city = { equals: filters.city, mode: 'insensitive' };
+  if (filters.city) where.city = { equals: literal(filters.city), mode: 'insensitive' };
   if (filters.propertyId) where.propertyId = filters.propertyId;
   if (filters.isActive !== undefined) where.isActive = filters.isActive === 'true';
 

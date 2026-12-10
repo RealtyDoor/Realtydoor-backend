@@ -13,6 +13,7 @@
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { isTrustedMediaUrl } = require('../../lib/trustedUrl');
+const { approvedUnits } = require('../projects/brokerInventory');
 
 const LIVE_PROJECT = { publishStatus: 'APPROVED', isFeaturedProject: true, isB2BOnly: false };
 
@@ -63,14 +64,14 @@ const DETAIL_SELECT = {
   description: true, address: true, state: true, pincode: true, latitude: true, longitude: true, mapLink: true, nearbyLandmarks: true,
   priceNegotiable: true, developer: true, landAreaValue: true, landAreaUnit: true, openSpacePct: true, totalUnits: true,
   unitConfigurations: true, plotArea: true, bhk: true, facing: true, bankApprovals: true, amenities: true,
-  societyFeatures: true, virtualTourUrl: true, isVerified: true,
+  societyFeatures: true, virtualTourUrl: true, isVerified: true, projectId: true,
 };
 
 /** One project with all its material, for the project page and "Show to buyer". */
 async function getProject(id) {
   const p = await prisma.property.findFirst({ where: { id, ...LIVE_PROJECT }, select: DETAIL_SELECT });
   if (!p) throw new ApiError(404, 'This project is not live.', { code: 'PROJECT_NOT_FOUND' });
-  const { documents, title, images, coverImageIndex, videos, ...rest } = p;
+  const { documents, title, images, coverImageIndex, videos, projectId, ...rest } = p;
   const { name, tagline } = splitTitle(title);
   const photos = orderedImages(images, coverImageIndex);
   return {
@@ -78,6 +79,8 @@ async function getProject(id) {
     photos,
     videos: [p.videoUrl, ...(videos || [])].filter((v, n, all) => typeof v === 'string' && v && all.indexOf(v) === n),
     hasBrochure: !!storedBrochure(documents),
+    // The builder project's units, read only, as channel partners see them (owner, 8 Dec 2026); null when there are none to show.
+    units: await approvedUnits(projectId).catch(() => null), // the page still loads without them
     amenities: rest.amenities || [], societyFeatures: rest.societyFeatures || [], bankApprovals: rest.bankApprovals || [],
   };
 }

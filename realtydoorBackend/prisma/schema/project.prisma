@@ -106,6 +106,47 @@ model ProjectUnit {
   builtUpArea Float?
   price      Float?
   floorNumber Int?
+  // Tower / block / wing / phase (owner, 6 Dec 2026), e.g. "A", "Tower 2", "Block C". Free text like unitNumber. Used to group the
+  // floor-by-floor grid. Optional: plots and villas usually have none.
+  tower      String?
+  // Same words as Property.facing ("North", "North-East", ...).
+  facing     String?
+  // Plotted and phased projects (owner, 6 Dec 2026). All optional: no `db push` needed.
+  // "Phase 1", "Phase 2": free text like tower.
+  phase          String?
+  // Joint development: whose share the unit is in, "LANDOWNER" or "DEVELOPER" (validator). Never shown to buyers.
+  share          String?
+  cornerSite     Boolean?
+  // As the builder writes it, e.g. "30x40", "40 x 60 ft".
+  plotDimensions String?
+  // Square feet.
+  plotArea       Float?
+  // Width of the road in front, in feet.
+  roadWidth      Float?
+
+  // Unit info sheet (owner, 6 Dec 2026): the builder's own booking, payment and loan record for the unit. Builder and admin only:
+  // never in any public read (see projects/unitFields.js). Totals and the balance are worked out, never stored. All optional.
+  customerName     String?
+  customerPhone    String?
+  customerEmail    String?
+  bookingNumber    String?
+  bookingDate      DateTime?
+  agreementAmount  Float?
+  agreementGst     Float?
+  otherCharges     Float?
+  otherChargesGst  Float?
+  totalPaid        Float?
+  // What the buyer owes by now under the construction-linked plan ("due as per work").
+  dueAsPerWork     Float?
+  loanNumber       String?
+  loanBank         String?
+  // NOT_APPLIED, APPLIED, SANCTIONED, PART_DISBURSED, DISBURSED, REJECTED (validator); sub status is the bank's own words.
+  loanStatus       String?
+  loanSubStatus    String?
+  loanAmount       Float?
+  disbursedAmount  Float?
+  infoUpdatedAt    DateTime?
+  infoUpdatedByName String?
 
   status ProjectUnitStatus @default(AVAILABLE)
 
@@ -128,4 +169,6 @@ enum ProjectUnitStatus {
   // A builder taking a unit off the market temporarily (e.g. a show flat),
   // distinct from BOOKED (a buyer has committed) and SOLD (deal closed).
   ON_HOLD
+  // Let out instead of sold (owner, 6 Dec 2026). Not available, no brokerage invoice.
+  RENTED
 }

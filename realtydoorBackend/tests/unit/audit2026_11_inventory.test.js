@@ -34,7 +34,7 @@ describe('the list and its filters', () => {
   test('filters become a where', () => {
     const w = inv.unitWhere({ projectId: 'p1', status: 'SOLD', unitType: 'FLAT', bhk: '3', minPrice: '100', maxPrice: '900', q: 'A-1', builderId: 'b1', city: 'Bengaluru', projectStatus: 'APPROVED' });
     expect(w).toMatchObject({ projectId: 'p1', status: 'SOLD', unitType: 'FLAT', bhk: 3, price: { gte: 100, lte: 900 }, project: { is: { builderId: 'b1', publishStatus: 'APPROVED' } } });
-    expect(w.unitNumber.contains).toBe('A-1');
+    expect(w.unitNumber.contains).toBe('A\\-1'); // escaped: Prisma on Mongo passes contains as a regex
   });
   test('junk is ignored, not passed on', () => {
     const w = inv.unitWhere({ status: 'HACKED', bhk: 'x', minPrice: 'abc', q: 'x'.repeat(500) });
@@ -51,12 +51,12 @@ describe('the list and its filters', () => {
     expect(r.total).toBe(1);
     expect(r.data[0].builder.companyName).toBe('B Homes');
   });
-  test('the summary counts all four statuses and ignores the status filter', async () => {
+  test('the summary counts every status (Rented added 6 Dec 2026) and ignores the status filter', async () => {
     prisma.projectUnit.count.mockResolvedValue(2);
     prisma.projectUnit.aggregate.mockResolvedValue({ _sum: { price: 5000000 } });
     const s = await inv.summary({ status: 'SOLD', projectId: 'p1' });
-    expect(Object.keys(s.byStatus).sort()).toEqual(['AVAILABLE', 'BOOKED', 'ON_HOLD', 'SOLD']);
-    expect(s.total).toBe(8);
+    expect(Object.keys(s.byStatus).sort()).toEqual(['AVAILABLE', 'BOOKED', 'ON_HOLD', 'RENTED', 'SOLD']);
+    expect(s.total).toBe(10);
     expect(prisma.projectUnit.count.mock.calls.every((c) => c[0].where.projectId === 'p1')).toBe(true);
   });
 });
@@ -120,6 +120,13 @@ describe('listing figures follow the units', () => {
 
 describe('import', () => {
   const row = (n, over = {}) => ({ unitNumber: n, unitType: 'FLAT', bhk: 2, price: 5000000, ...over });
+  beforeEach(() => { prisma.project.findUnique.mockResolvedValue({ id: 'p1' }); });
+  test('a project that does not exist is refused before anything is written (no orphan units)', async () => {
+    prisma.project.findUnique.mockResolvedValue(null);
+    prisma.projectUnit.create.mockClear();
+    await expect(inv.importUnits('p404', [row('A-9')])).rejects.toMatchObject({ statusCode: 404 });
+    expect(prisma.projectUnit.create).not.toHaveBeenCalled();
+  });
   test('every row is checked on its own: invalid, repeated in the file, already in the project', async () => {
     prisma.projectUnit.findMany.mockResolvedValue([{ unitNumber: 'A-1' }]);
     const r = await inv.importUnits('p1', [row('A-2'), row('a-1'), row('A-2'), { unitNumber: '' }, row('A-3', { price: -5 })], { dryRun: true });

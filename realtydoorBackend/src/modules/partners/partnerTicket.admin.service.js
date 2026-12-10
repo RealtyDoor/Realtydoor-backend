@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const logger = require('../../lib/logger');
@@ -36,14 +37,14 @@ async function listPartnerTickets(filters, skip, limit) {
     // lookup and folded in as a plain partnerId list instead.
     const matchingPartners = await prisma.user.findMany({
       where: { OR: [
-        { name: { contains: filters.search, mode: 'insensitive' } },
-        { phone: { contains: filters.search, mode: 'insensitive' } },
+        { name: { contains: literal(filters.search), mode: 'insensitive' } },
+        { phone: { contains: literal(filters.search), mode: 'insensitive' } },
       ] },
       select: { id: true },
     });
     where.OR = [
-      { ticketNo: { contains: filters.search, mode: 'insensitive' } },
-      { subject: { contains: filters.search, mode: 'insensitive' } },
+      { ticketNo: { contains: literal(filters.search), mode: 'insensitive' } },
+      { subject: { contains: literal(filters.search), mode: 'insensitive' } },
       ...(matchingPartners.length ? [{ partnerId: { in: matchingPartners.map((p) => p.id) } }] : []),
     ];
   }

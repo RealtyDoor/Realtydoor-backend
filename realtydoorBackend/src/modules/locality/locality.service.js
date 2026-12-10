@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { withCache, cacheDel } = require('../../lib/cache');
@@ -18,7 +19,7 @@ const suggestionKey = (city, locality) => `${canonicalizeCity(city).trim().toLow
 // added since, once each, A to Z. `pending` marks the ones the admin has not filled in yet.
 async function listLocalityOptions(city) {
   if (!city) throw new ApiError(400, 'city is required');
-  const cityMatch = cityAliasQueryGroup(city).map((v) => ({ city: { equals: v, mode: 'insensitive' } }));
+  const cityMatch = cityAliasQueryGroup(city).map((v) => ({ city: { equals: literal(v), mode: 'insensitive' } }));
   const [insights, suggestions] = await Promise.all([
     prisma.localityInsight.findMany({ where: { OR: cityMatch }, select: { locality: true } }),
     prisma.localitySuggestion.findMany({ where: { OR: cityMatch }, select: { locality: true, status: true } }),
@@ -85,8 +86,8 @@ async function correctSuggestion(id, rawLocality, adminId) {
   const finalName = match ? match.name : target;
   if (finalName === old) throw new ApiError(400, 'That is already the name');
 
-  const cityMatch = cityAliasQueryGroup(city).map((v) => ({ city: { equals: v, mode: 'insensitive' } }));
-  const where = { AND: [{ OR: cityMatch }, { locality: { equals: old, mode: 'insensitive' } }] };
+  const cityMatch = cityAliasQueryGroup(city).map((v) => ({ city: { equals: literal(v), mode: 'insensitive' } }));
+  const where = { AND: [{ OR: cityMatch }, { locality: { equals: literal(old), mode: 'insensitive' } }] };
   const [properties, projects] = await Promise.all([
     prisma.property.updateMany({ where, data: { locality: finalName } }),
     prisma.project.updateMany({ where, data: { locality: finalName } }),
@@ -104,8 +105,8 @@ async function correctSuggestion(id, rawLocality, adminId) {
 async function getLocality(city, locality) {
   const insight = await prisma.localityInsight.findFirst({
     where: {
-      OR: cityAliasQueryGroup(city).map((v) => ({ city: { equals: v, mode: 'insensitive' } })),
-      locality: { equals: locality, mode: 'insensitive' },
+      OR: cityAliasQueryGroup(city).map((v) => ({ city: { equals: literal(v), mode: 'insensitive' } })),
+      locality: { equals: literal(locality), mode: 'insensitive' },
     },
   });
   if (!insight) throw new ApiError(404, 'No locality data found');
@@ -132,7 +133,7 @@ async function upsertLocality(data, adminId) {
 
 async function listLocalities({ city } = {}, skip = 0, limit = 20) {
   const where = {};
-  if (city) where.OR = cityAliasQueryGroup(city).map((v) => ({ city: { equals: v, mode: 'insensitive' } }));
+  if (city) where.OR = cityAliasQueryGroup(city).map((v) => ({ city: { equals: literal(v), mode: 'insensitive' } }));
 
   const [data, total] = await prisma.$transaction([
     prisma.localityInsight.findMany({ where, skip, take: limit, orderBy: { city: 'asc' } }),
@@ -169,8 +170,8 @@ async function getLocalityPage(city, locality) {
 async function buildLocalityPage(city, locality) {
   const insight = await prisma.localityInsight.findFirst({
     where: {
-      OR: cityAliasQueryGroup(city).map((v) => ({ city: { equals: v, mode: 'insensitive' } })),
-      locality: { equals: locality, mode: 'insensitive' },
+      OR: cityAliasQueryGroup(city).map((v) => ({ city: { equals: literal(v), mode: 'insensitive' } })),
+      locality: { equals: literal(locality), mode: 'insensitive' },
     },
   });
   if (!insight) throw new ApiError(404, 'No locality data found');

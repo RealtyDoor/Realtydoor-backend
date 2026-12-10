@@ -1,6 +1,8 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { LIVE_PARTNER, listingOwnerBlocker } = require('../../lib/partnerStanding');
+const { BUYER_UNIT_SELECT } = require('./unitFields');
 
 const BASE_PROJECT_FIELDS = [
   'title', 'description', 'address', 'locality', 'city', 'state', 'pincode',
@@ -58,7 +60,7 @@ async function listProjectsAdmin(query, skip, limit) {
   const where = {};
   where.publishStatus = query.status || 'PENDING_APPROVAL';
   if (query.status === 'ALL') delete where.publishStatus;
-  if (query.city) where.city = { equals: query.city, mode: 'insensitive' };
+  if (query.city) where.city = { equals: literal(query.city), mode: 'insensitive' };
   if (query.builderId) where.builderId = query.builderId;
 
   const [data, total] = await Promise.all([
@@ -108,7 +110,7 @@ const BUILDER_STANDING_SELECT = { role: true, kycStatus: true, isSuspended: true
 
 async function searchProjects(query, skip, limit) {
   const where = { publishStatus: 'APPROVED', ...LIVE_BUILDER };
-  if (query.city) where.city = { equals: query.city, mode: 'insensitive' };
+  if (query.city) where.city = { equals: literal(query.city), mode: 'insensitive' };
 
   const [projects, total] = await Promise.all([
     prisma.project.findMany({
@@ -127,7 +129,8 @@ async function getProjectBySlug(slug) {
   const project = await prisma.project.findUnique({
     where: { slug },
     include: {
-      units: { where: { status: 'AVAILABLE' }, orderBy: { unitNumber: 'asc' } },
+      // Only what a buyer needs (6 Dec 2026): a unit row also carries the joint-development share and, later, booking details.
+      units: { where: { status: 'AVAILABLE' }, orderBy: { unitNumber: 'asc' }, select: { ...BUYER_UNIT_SELECT, status: true } },
       builder: { select: { id: true, name: true, companyName: true, ...BUILDER_STANDING_SELECT } },
     },
   });

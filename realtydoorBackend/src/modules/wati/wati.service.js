@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { createAuditLog } = require('../../lib/auditLog');
@@ -15,8 +16,8 @@ async function listTemplates(filters, skip, limit) {
   const where = {};
   if (filters.status) where.status = filters.status;
   if (filters.search) where.OR = [
-    { name:        { contains: filters.search, mode: 'insensitive' } },
-    { displayName: { contains: filters.search, mode: 'insensitive' } },
+    { name:        { contains: literal(filters.search), mode: 'insensitive' } },
+    { displayName: { contains: literal(filters.search), mode: 'insensitive' } },
   ];
 
   const [data, total] = await Promise.all([

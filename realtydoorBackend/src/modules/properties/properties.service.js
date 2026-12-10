@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText');
 const { PropertyType, ListingType } = require('@prisma/client');
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
@@ -46,10 +47,12 @@ async function searchProperties(query, skip, limit, page) {
   };
 
   if (query.q) {
+    // Plain text, not a pattern: "(" used to be a 500 and "." matched every listing (lib/searchText.js).
+    const q = literal(query.q);
     where.OR = [
-      { title: { contains: query.q, mode: 'insensitive' } },
-      { description: { contains: query.q, mode: 'insensitive' } },
-      { locality: { contains: query.q, mode: 'insensitive' } },
+      { title: { contains: q, mode: 'insensitive' } },
+      { description: { contains: q, mode: 'insensitive' } },
+      { locality: { contains: q, mode: 'insensitive' } },
     ];
   }
   // Backend gaps handoff, 2026-10-10 (#7C) — OR over the full alias group
@@ -60,9 +63,9 @@ async function searchProperties(query, skip, limit, page) {
   // used for the free-text `q` search on a different field set.
   if (query.city) {
     if (!where.AND) where.AND = [];
-    where.AND.push({ OR: cityAliasQueryGroup(query.city).map((v) => ({ city: { equals: v, mode: 'insensitive' } })) });
+    where.AND.push({ OR: cityAliasQueryGroup(query.city).map((v) => ({ city: { equals: literal(v), mode: 'insensitive' } })) });
   }
-  if (query.locality) where.locality = { contains: query.locality, mode: 'insensitive' };
+  if (query.locality) where.locality = { contains: literal(query.locality), mode: 'insensitive' };
   // A made-up value used to reach Prisma and come back as a 500; say what is wrong instead.
   if (query.propertyType) {
     if (!Object.prototype.hasOwnProperty.call(PropertyType, query.propertyType)) throw new ApiError(400, `Unknown propertyType. Use one of: ${Object.keys(PropertyType).join(', ')}`);
@@ -219,7 +222,7 @@ const PUBLIC_PROPERTY_FIELDS = [
   'furnishing', 'facing', 'possessionDate', 'unitsLeft', 'viewsThisWeek', 'developer', 'projectId', 'landAreaValue', 'landAreaUnit',
   'openSpacePct', 'totalUnits', 'unitConfigurations', 'priceMax', 'address', 'locality', 'city', 'state', 'pincode', 'latitude',
   'longitude', 'nearbyLandmarks', 'mapLink', 'mapLinkLatitude', 'mapLinkLongitude', 'locationSource', 'locationVerifiedAt',
-  'isVerified', 'verifiedAt', 'reraNumber', 'bankApprovals', 'images', 'videos', 'coverImageIndex', 'floorPlanUrl', 'virtualTourUrl',
+  'isVerified', 'verifiedAt', 'reraNumber', 'reraApplicable', 'bankApprovals', 'images', 'videos', 'coverImageIndex', 'floorPlanUrl', 'virtualTourUrl',
   'videoUrl', 'amenities', 'societyFeatures', 'metaTitle', 'metaDescription', 'partnerId', 'createdAt', 'updatedAt',
 ];
 const PRIVATE_PROPERTY_FIELDS = [
@@ -290,7 +293,7 @@ async function getPropertyByIdOrSlug(idOrSlug, { countView = true, includePrivat
     }),
     property.city && property.locality
       ? prisma.localityInsight.findFirst({
-          where: { city: { equals: property.city, mode: 'insensitive' }, locality: { equals: property.locality, mode: 'insensitive' } },
+          where: { city: { equals: literal(property.city), mode: 'insensitive' }, locality: { equals: literal(property.locality), mode: 'insensitive' } },
         })
       : null,
   ]);
@@ -312,10 +315,34 @@ async function getPropertyByIdOrSlug(idOrSlug, { countView = true, includePrivat
   // for the new nested contract, built from this same real data.
   return {
     ...(includePrivate ? property : pickPublicProperty(property)),
+    projectUnits: await availableProjectUnits(property.projectId),
     property: shapePropertyDetail(property, ratingsById.get(property.id)),
     propertyDetailsComparison: shapeComparison(peers, ratingsById),
     localityInsights: shapeLocalityInsights(property, localityInsight),
   };
+}
+
+// Unit inventory, phase 3 (owner, 6 Dec 2026): a buyer sees the units of a builder project that are still available. Only while the
+// project itself is approved; only AVAILABLE units (never booked, sold or on hold); only what a buyer needs to choose a unit (no
+// ids, no status history, no builder data). null when the listing is not tied to a project, so nothing changes for other listings.
+const { BUYER_UNIT_SELECT } = require('../projects/unitFields');
+const BUYER_UNITS_MAX = 500;
+async function availableProjectUnits(projectId) {
+  if (!projectId) return null;
+  try {
+    const project = await prisma.project.findUnique({ where: { id: projectId }, select: { publishStatus: true } });
+    if (project?.publishStatus !== 'APPROVED') return null;
+    const where = { projectId, status: 'AVAILABLE' };
+    const [units, total] = await Promise.all([
+      prisma.projectUnit.findMany({ where, select: BUYER_UNIT_SELECT, orderBy: [{ tower: 'asc' }, { floorNumber: 'asc' }, { unitNumber: 'asc' }], take: BUYER_UNITS_MAX }),
+      prisma.projectUnit.count({ where }),
+    ]);
+    return { total, units };
+  } catch (err) {
+    // The page still loads without the unit list.
+    logger.warn('[Property] could not read the project units', { projectId, error: err.message });
+    return null;
+  }
 }
 
 // Fields with no backing data anywhere in the schema (parking, legal
@@ -420,6 +447,8 @@ function shapePropertyDetail(property, ratingData) {
       // (isVerified) as well before claiming "RERA Verified" publicly.
       reraVerified: !!property.reraNumber && property.isVerified === true,
       reraNumber: property.reraNumber || null,
+      // "Before RERA" listing (6 Dec 2026): the partner said it has no RERA number; buyers see "RERA not applicable".
+      reraNotApplicable: property.reraApplicable === false && !property.reraNumber,
       legalVerified: null, // not modeled
       loanApproved: (property.bankApprovals?.length || 0) > 0,
       bankApprovals: property.bankApprovals || [],

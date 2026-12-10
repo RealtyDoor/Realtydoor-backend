@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const ApiError = require('../../utils/ApiError');
 const { LIVE_PARTNER } = require('../../lib/partnerStanding');
@@ -39,8 +40,8 @@ function feedWhere(partnerId, filters = {}) {
     // Audit Nov 2026 (P2, P20): not the stock of a partner who is suspended, unverified or gone.
     ...LIVE_PARTNER,
   };
-  if (filters.city)     where.city = { equals: filters.city, mode: 'insensitive' };
-  if (filters.locality) where.locality = { contains: filters.locality, mode: 'insensitive' };
+  if (filters.city)     where.city = { equals: literal(filters.city), mode: 'insensitive' };
+  if (filters.locality) where.locality = { contains: literal(filters.locality), mode: 'insensitive' };
   if (filters.propertyType) where.propertyType = filters.propertyType;
   if (filters.kind === 'HIDDEN')  where.isB2BOnly = true;
   if (filters.kind === 'CO_LIST') where.isB2BOnly = false;

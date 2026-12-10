@@ -58,6 +58,8 @@ const createPropertySchema = z.object({
   partnerPinLatitude: z.number().min(-90).max(90).optional(),
   partnerPinLongitude: z.number().min(-180).max(180).optional(),
   reraNumber: z.string().optional(),
+  // Before / after RERA (6 Dec 2026): false = no RERA number ("Before RERA"). See property.prisma.
+  reraApplicable: z.boolean().optional(),
   bankApprovals: z.array(z.string().max(100)).max(40).optional(),
 
   // 4.5 — a mortgaged unit cannot transfer without the lender's NOC.
@@ -101,7 +103,7 @@ const createPropertySchema = z.object({
 const CLEARABLE_ON_UPDATE = [
   'price', 'monthlyRent', 'bhk', 'bathrooms', 'balconies', 'carpetArea', 'builtUpArea', 'plotArea', 'floorNumber', 'totalFloors',
   'ageOfProperty', 'furnishing', 'facing', 'possessionDate', 'unitsLeft', 'latitude', 'longitude', 'mapLink',
-  'partnerPinLatitude', 'partnerPinLongitude', 'reraNumber', 'isMortgaged', 'mortgageLender', 'loanNocStatus', 'loanNocUrl',
+  'partnerPinLatitude', 'partnerPinLongitude', 'reraNumber', 'reraApplicable', 'isMortgaged', 'mortgageLender', 'loanNocStatus', 'loanNocUrl',
   'hasCoOwners', 'metaTitle', 'metaDescription', 'developer', 'landAreaValue', 'landAreaUnit', 'openSpacePct', 'totalUnits',
   'floorPlanUrl', 'virtualTourUrl', 'videoUrl', 'priceMax',
 ];

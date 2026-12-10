@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const prisma = require('../../lib/prisma');
 const escrowTotals = require('../../lib/escrowTotals');
 const { isPartnerBrought, isCampaignLead, rotationOrder } = require('../../lib/leadAssignRules');
@@ -888,7 +889,7 @@ async function autoAssignUnassignedLeads(query, adminId, ip) {
   // Only campaign leads are in the batch; partner-brought leads are left out entirely (see leadAssignRules), not reported as failures.
   const where = { status: 'UNASSIGNED', assignedPartnerId: { isSet: false }, addedByPartnerId: { isSet: false }, source: { not: 'PARTNER' }, campaign: { isSet: true } };
   if (query.propertyId) where.propertyId = query.propertyId;
-  if (query.city) where.property = { city: { equals: query.city, mode: 'insensitive' } };
+  if (query.city) where.property = { city: { equals: literal(query.city), mode: 'insensitive' } };
 
   const leads = await prisma.lead.findMany({ where, select: { id: true, refCode: true }, orderBy: { createdAt: 'asc' } });
 
@@ -1003,7 +1004,7 @@ async function getPendingProperties(filters, skip, limit) {
   // every listing (the microsites page uses it).
   const q = typeof filters.search === 'string' ? filters.search.trim().slice(0, 100) : '';
   if (q) {
-    where.OR = ['title', 'locality', 'city'].map((f) => ({ [f]: { contains: q, mode: 'insensitive' } }));
+    where.OR = ['title', 'locality', 'city'].map((f) => ({ [f]: { contains: literal(q), mode: 'insensitive' } }));
   }
 
   const [rows, total] = await Promise.all([
@@ -1835,9 +1836,9 @@ async function getAllUsers(filters, skip, limit) {
     const normalizedPhone = normalizePhone(filters.search);
     const digitsOnly = filters.search.replace(/\D/g, '');
     baseWhere.OR = [
-      { name:    { contains: filters.search, mode: 'insensitive' } },
-      { email:   { contains: filters.search, mode: 'insensitive' } },
-      { refCode: { contains: filters.search, mode: 'insensitive' } },
+      { name:    { contains: literal(filters.search), mode: 'insensitive' } },
+      { email:   { contains: literal(filters.search), mode: 'insensitive' } },
+      { refCode: { contains: literal(filters.search), mode: 'insensitive' } },
       ...(normalizedPhone ? [{ phone: normalizedPhone }] : []),
       // Guarded to 4+ digits — a shorter fragment would match an
       // unreasonably large slice of the phone index for little benefit.
@@ -2183,9 +2184,9 @@ async function getAllTickets(filters, skip, limit) {
   if (filters.category) where.category = filters.category;
   if (filters.vendorId) where.vendorId = filters.vendorId;
   if (filters.search) where.OR = [
-    { subject:     { contains: filters.search, mode: 'insensitive' } },
-    { description: { contains: filters.search, mode: 'insensitive' } },
-    { vendorName:  { contains: filters.search, mode: 'insensitive' } },
+    { subject:     { contains: literal(filters.search), mode: 'insensitive' } },
+    { description: { contains: literal(filters.search), mode: 'insensitive' } },
+    { vendorName:  { contains: literal(filters.search), mode: 'insensitive' } },
   ];
 
   const [rows, total] = await Promise.all([
@@ -2935,9 +2936,9 @@ async function listContactMessages(filters, skip, limit) {
   }
   if (filters.source) where.source = filters.source;
   if (filters.search) where.OR = [
-    { name:    { contains: filters.search, mode: 'insensitive' } },
-    { email:   { contains: filters.search, mode: 'insensitive' } },
-    { subject: { contains: filters.search, mode: 'insensitive' } },
+    { name:    { contains: literal(filters.search), mode: 'insensitive' } },
+    { email:   { contains: literal(filters.search), mode: 'insensitive' } },
+    { subject: { contains: literal(filters.search), mode: 'insensitive' } },
   ];
 
   const [data, total, statusCounts, unreadCount] = await Promise.all([

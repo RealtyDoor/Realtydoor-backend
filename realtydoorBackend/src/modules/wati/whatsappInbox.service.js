@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 const crypto = require('crypto');
 const prisma = require('../../lib/prisma');
 const logger = require('../../lib/logger');
@@ -123,7 +124,7 @@ async function listConversations({ search, limit = 40 } = {}) {
   const digits = String(search || '').replace(/\D/g, '');
   let phones;
   if (search && !digits) {
-    const leads = await prisma.lead.findMany({ where: { buyerName: { contains: String(search), mode: 'insensitive' } }, select: { buyerPhone: true }, take: 50 });
+    const leads = await prisma.lead.findMany({ where: { buyerName: { contains: literal(String(search)), mode: 'insensitive' } }, select: { buyerPhone: true }, take: 50 });
     phones = leads.map((l) => l.buyerPhone);
   }
   const where = digits ? { phone: { contains: digits } } : phones ? { phone: { in: phones } } : {};

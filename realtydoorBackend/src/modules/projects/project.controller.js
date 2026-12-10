@@ -6,8 +6,10 @@ const adminSvc = require('./project.admin.service');
 const {
   createProjectSchema, updateProjectSchema, bulkAddUnitsSchema, unitSchema, setUnitStatusSchema,
   rejectProjectSchema, requestProjectChangesSchema, setApprovalItemSchema, setBrokerageSchema, adminStatusSchema, adminBulkStatusSchema,
+  unitInfoSchema,
 } = require('./project.validator');
 const inventorySvc = require('./inventory.service');
+const unitInfoSvc = require('./unitInfo.service');
 
 // ─── Public ───────────────────────────────────────────────────────────────────
 
@@ -75,6 +77,20 @@ async function updateUnit(req, res, next) {
   try {
     const data = unitSchema.partial().parse(req.body);
     success(res, await unitSvc.updateUnit(req.params.id, req.params.unitId, req.user.id, data), 'Unit updated');
+  } catch (err) { next(err); }
+}
+
+// Unit info sheet (6 Dec 2026): booking, payment and loan details. Builder for their own units; admin for any.
+async function setUnitInfo(req, res, next) {
+  try {
+    const data = unitInfoSchema.parse(req.body || {});
+    success(res, await unitInfoSvc.setByBuilder(req.params.id, req.params.unitId, req.user, data, req.ip), 'Unit info saved');
+  } catch (err) { next(err); }
+}
+async function inventorySetUnitInfo(req, res, next) {
+  try {
+    const data = unitInfoSchema.parse(req.body || {});
+    success(res, await unitInfoSvc.setByAdmin(req.params.unitId, req.user, data, req.ip), 'Unit info saved');
   } catch (err) { next(err); }
 }
 
@@ -194,6 +210,7 @@ async function inventoryImport(req, res, next) {
 }
 
 module.exports = {
+  setUnitInfo, inventorySetUnitInfo,
   inventoryList, inventorySummary, inventorySetStatus, inventoryBulkStatus, inventoryExport, inventoryImport,
   search, getBySlug,
   create, getMine, listMine, update, addUnit, bulkAddUnits, updateUnit, setUnitStatus, deleteUnit,

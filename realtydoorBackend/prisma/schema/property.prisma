@@ -123,6 +123,9 @@ model Property {
   isVerified    Boolean   @default(false)
   verifiedAt    DateTime?
   reraNumber    String?
+  // Before / after RERA (owner, 6 Dec 2026). false = "Before RERA": the partner said the property has no RERA number (shown to buyers as
+  // "RERA not applicable" once approved). true = registered with RERA (number required in the app). null = not answered (older listings).
+  reraApplicable Boolean?
   bankApprovals String[]
 
   // 4.5 — a mortgaged unit cannot transfer without the lender's NOC, so the

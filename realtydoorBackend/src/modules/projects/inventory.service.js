@@ -12,9 +12,12 @@ const logger = require('../../lib/logger');
 const { createAuditLog } = require('../../lib/auditLog');
 const { cacheDel } = require('../../lib/cache');
 const CACHE_KEYS = require('../../lib/cacheKeys');
-const { unitSchema } = require('./project.validator');
+const { infoTotals } = require('./unitInfo.service');
+const { unitSchema, UNIT_TYPES } = require('./project.validator');
+const { literal } = require('../../lib/searchText');
 
-const STATUSES = ['AVAILABLE', 'ON_HOLD', 'BOOKED', 'SOLD'];
+const STATUSES = ['AVAILABLE', 'ON_HOLD', 'BOOKED', 'SOLD', 'RENTED'];
+const PROJECT_STATUSES = ['PENDING_APPROVAL', 'APPROVED', 'CHANGES_REQUESTED', 'REJECTED', 'ARCHIVED'];
 const EXPORT_MAX = 5000;
 const BULK_MAX = 200;
 const IMPORT_MAX = 500;
@@ -42,16 +45,17 @@ function unitWhere(q = {}) {
   const where = {};
   if (q.projectId) where.projectId = q.projectId;
   if (STATUSES.includes(q.status)) where.status = q.status;
-  if (q.unitType) where.unitType = q.unitType;
+  // Unknown filter values are left out, like an unknown status (they used to reach the database and come back as a 500).
+  if (UNIT_TYPES.includes(q.unitType)) where.unitType = q.unitType;
   if (q.bhk !== undefined && q.bhk !== '' && Number.isInteger(Number(q.bhk))) where.bhk = Number(q.bhk);
   const min = Number(q.minPrice); const max = Number(q.maxPrice);
   if (q.minPrice && Number.isFinite(min)) where.price = { ...(where.price || {}), gte: min };
   if (q.maxPrice && Number.isFinite(max)) where.price = { ...(where.price || {}), lte: max };
-  if (q.q) where.unitNumber = { contains: String(q.q).slice(0, 50), mode: 'insensitive' };
+  if (q.q) where.unitNumber = { contains: literal(q.q, 50), mode: 'insensitive' };
   const project = {};
   if (q.builderId) project.builderId = q.builderId;
-  if (q.city) project.city = { equals: String(q.city).slice(0, 100), mode: 'insensitive' };
-  if (q.projectStatus) project.publishStatus = q.projectStatus;
+  if (q.city) project.city = { equals: literal(q.city), mode: 'insensitive' };
+  if (PROJECT_STATUSES.includes(q.projectStatus)) project.publishStatus = q.projectStatus;
   if (Object.keys(project).length) where.project = { is: project };
   return where;
 }
@@ -136,9 +140,32 @@ async function bulkSetStatus(unitIds, { status, reason }, adminId, ip) {
 // ─── Export ──────────────────────────────────────────────────────────────────
 
 const COLUMNS = [
-  ['Project', 30], ['Builder', 24], ['City', 14], ['Project status', 16], ['Unit', 12], ['Type', 18], ['BHK', 6], ['Floor', 7],
+  ['Project', 30], ['Builder', 24], ['City', 14], ['Project status', 16], ['Tower / block', 12], ['Unit', 12], ['Type', 18], ['BHK', 6], ['Floor', 7], ['Facing', 11],
   ['Carpet area (sq ft)', 16], ['Built-up area (sq ft)', 18], ['Price (INR)', 16], ['Status', 12], ['Last changed', 14],
+  // Plotted / phased projects (6 Dec 2026), at the end so the columns above keep their places.
+  ['Phase', 10], ['Share', 12], ['Plot size', 12], ['Plot area (sq ft)', 14], ['Corner site', 10], ['Road width (ft)', 12],
+  // Unit info sheet (6 Dec 2026). Admin-only export, audited; totals worked out the same way as the sheet.
+  ['Customer name', 22], ['Customer phone', 16], ['Customer email', 24], ['Booking number', 14], ['Booking date', 13],
+  ['Agreement amount', 16], ['GST on agreement', 15], ['Total with GST', 16], ['Other charges', 14], ['GST on other charges', 17], ['Total other charges', 17],
+  ['Total paid', 15], ['Balance', 15], ['Due as per work', 15], ['Overdue now', 14],
+  ['Loan number', 16], ['Bank', 18], ['Loan status', 16], ['Loan sub status', 20], ['Loan amount', 15], ['Disbursed', 15],
 ];
+// Columns (1-based) that hold rupees or a date in the export, so the sheet formats them.
+const colOf = (name) => COLUMNS.findIndex(([h]) => h === name) + 1;
+const MONEY_COLS = ['Price (INR)', 'Agreement amount', 'GST on agreement', 'Total with GST', 'Other charges', 'GST on other charges', 'Total other charges',
+  'Total paid', 'Balance', 'Due as per work', 'Overdue now', 'Loan amount', 'Disbursed'].map(colOf);
+const DATE_COLS = ['Last changed', 'Booking date'].map(colOf);
+const LOAN_WORDS = { NOT_APPLIED: 'Not applied', APPLIED: 'Applied', SANCTIONED: 'Sanctioned', PART_DISBURSED: 'Partly disbursed', DISBURSED: 'Fully disbursed', REJECTED: 'Rejected' };
+
+function infoCells(u) {
+  const t = infoTotals(u);
+  return [
+    u.customerName || '', u.customerPhone || '', u.customerEmail || '', u.bookingNumber || '', u.bookingDate ? new Date(u.bookingDate) : null,
+    u.agreementAmount ?? null, u.agreementGst ?? null, t.totalWithGst, u.otherCharges ?? null, u.otherChargesGst ?? null, t.totalOtherCharge,
+    u.totalPaid ?? null, t.balance, u.dueAsPerWork ?? null, t.overdue,
+    u.loanNumber || '', u.loanBank || '', LOAN_WORDS[u.loanStatus] || '', u.loanSubStatus || '', u.loanAmount ?? null, u.disbursedAmount ?? null,
+  ];
+}
 
 async function exportUnits(query, adminId, ip) {
   const where = unitWhere(query);
@@ -155,11 +182,14 @@ async function exportUnits(query, adminId, ip) {
   for (const u of units) {
     const row = ws.addRow([
       u.project?.title || '', u.builder?.companyName || u.builder?.name || '', u.project?.city || '', u.project?.publishStatus || '',
-      u.unitNumber, u.unitType || '', u.bhk ?? null, u.floorNumber ?? null, u.carpetArea ?? null, u.builtUpArea ?? null, u.price ?? null, u.status,
+      u.tower || '', u.unitNumber, u.unitType || '', u.bhk ?? null, u.floorNumber ?? null, u.facing || '', u.carpetArea ?? null, u.builtUpArea ?? null, u.price ?? null, u.status,
       u.updatedAt ? new Date(u.updatedAt) : null,
+      u.phase || '', u.share === 'LANDOWNER' ? 'Landowner' : u.share === 'DEVELOPER' ? 'Developer' : '', u.plotDimensions || '', u.plotArea ?? null,
+      u.cornerSite == null ? '' : u.cornerSite ? 'Yes' : 'No', u.roadWidth ?? null,
+      ...infoCells(u),
     ]);
-    row.getCell(13).numFmt = 'dd-mmm-yyyy';
-    row.getCell(11).numFmt = '#,##0';
+    for (const c of DATE_COLS) row.getCell(c).numFmt = 'dd-mmm-yyyy';
+    for (const c of MONEY_COLS) row.getCell(c).numFmt = '#,##0';
   }
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLUMNS.length } };
   const buffer = await wb.xlsx.writeBuffer();
@@ -177,6 +207,10 @@ async function exportUnits(query, adminId, ip) {
 async function planImport(projectId, rows) {
   if (!Array.isArray(rows) || !rows.length) throw new ApiError(400, 'No rows to import.', { code: 'NO_ROWS' });
   if (rows.length > IMPORT_MAX) throw new ApiError(400, `Import at most ${IMPORT_MAX} units at a time.`, { code: 'IMPORT_TOO_LARGE' });
+  // The admin import reaches here with only an id check: units for a project that does not exist would be orphans (MongoDB has no
+  // foreign keys), counted in the inventory but belonging to nothing. The builder path has already checked the project is theirs.
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
+  if (!project) throw new ApiError(404, 'Project not found', { code: 'PROJECT_NOT_FOUND' });
   const existing = new Set((await prisma.projectUnit.findMany({ where: { projectId }, select: { unitNumber: true } })).map((u) => u.unitNumber.toLowerCase()));
   const seen = new Set();
   const valid = [];
@@ -219,5 +253,5 @@ async function importUnits(projectId, rows, { dryRun = false, actor = null, ip =
 }
 
 module.exports = {
-  STATUSES, syncProjectListingFigures, unitWhere, listUnits, summary, setStatus, bulkSetStatus, exportUnits, planImport, importUnits,
+  STATUSES, COLUMNS, syncProjectListingFigures, unitWhere, listUnits, summary, setStatus, bulkSetStatus, exportUnits, planImport, importUnits,
 };

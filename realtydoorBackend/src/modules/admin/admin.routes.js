@@ -17,6 +17,7 @@ const locationCtrl = require('../listings/location.controller');
 const checklistCtrl = require('../listings/checklist.controller');
 const projectCtrl = require('../projects/project.controller');
 const builderInvoiceCtrl = require('../projects/builderInvoice.controller');
+const listingLink = require('../projects/listingLink');
 const micrositeCtrl = require('../microsites/microsite.controller');
 const partnerTicketCtrl = require('../partners/partnerTicket.admin.controller');
 const onboardingCtrl = require('../onboarding/onboarding.controller');
@@ -107,6 +108,62 @@ router.post('/calls/:id/called-back', validateObjectId('id'), requirePermission(
 });
 router.get('/calls/summary', requirePermission('LEADS'), async (req, res, next) => {
   try { success(res, await telephony.callSummary(req.user, req.query.range)); } catch (err) { next(err); }
+});
+// AI qualification calls with Ringg ("Preeti", modules/aiCalls): project briefs, what Preeti would say, start an AI call, see AI calls.
+const aiCalls = require('../aiCalls/aiCalls.service');
+router.get('/ai-calls/briefs', requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await aiCalls.listBriefs(req.user)); } catch (err) { next(err); }
+});
+router.post('/ai-calls/briefs', requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await aiCalls.saveBrief(req.user, null, req.body || {}, req.ip)); } catch (err) { next(err); }
+});
+router.patch('/ai-calls/briefs/:id', validateObjectId('id'), requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await aiCalls.saveBrief(req.user, req.params.id, req.body || {}, req.ip)); } catch (err) { next(err); }
+});
+router.post('/ai-calls/briefs/:id/approve', validateObjectId('id'), requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await aiCalls.approveBrief(req.user, req.params.id, req.ip)); } catch (err) { next(err); }
+});
+router.get('/leads/:id/ai-call/preview', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await aiCalls.preview(req.user, req.params.id)); } catch (err) { next(err); }
+});
+router.post('/leads/:id/ai-call', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await aiCalls.startAiCall(req.user, req.params.id, req.ip)); } catch (err) { next(err); }
+});
+router.get('/leads/:id/ai-calls', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await aiCalls.listAiCalls(req.user, req.params.id)); } catch (err) { next(err); }
+});
+// Our own knowledge base (modules/knowledge): call scripts, team guides, unanswered questions, and project help on a lead.
+const knowledge = require('../knowledge/knowledge.service');
+const KNOW_READ = ['LEADS', 'SALES', 'CONTENT'];
+router.get('/knowledge/scripts', requirePermission(KNOW_READ), async (req, res, next) => {
+  try { success(res, await knowledge.listScripts(req.user)); } catch (err) { next(err); }
+});
+router.put('/knowledge/scripts/:leadType', requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await knowledge.saveScript(req.user, req.params.leadType, req.body || {}, req.ip)); } catch (err) { next(err); }
+});
+router.post('/knowledge/scripts/:leadType/approve', requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await knowledge.approveScript(req.user, req.params.leadType, req.ip)); } catch (err) { next(err); }
+});
+router.get('/knowledge/guides', requirePermission(KNOW_READ), async (req, res, next) => {
+  try { success(res, await knowledge.listGuides(req.user, req.query.q)); } catch (err) { next(err); }
+});
+router.post('/knowledge/guides', requirePermission(['LEADS', 'CONTENT']), async (req, res, next) => {
+  try { success(res, await knowledge.saveGuide(req.user, null, req.body || {}, req.ip)); } catch (err) { next(err); }
+});
+router.patch('/knowledge/guides/:id', validateObjectId('id'), requirePermission(['LEADS', 'CONTENT']), async (req, res, next) => {
+  try { success(res, await knowledge.saveGuide(req.user, req.params.id, req.body || {}, req.ip)); } catch (err) { next(err); }
+});
+router.get('/knowledge/questions', requirePermission(KNOW_READ), async (req, res, next) => {
+  try { success(res, await knowledge.listQuestions(req.user, req.query.state)); } catch (err) { next(err); }
+});
+router.post('/knowledge/questions/:id/answer', validateObjectId('id'), requirePermission('LEADS'), async (req, res, next) => {
+  try { success(res, await knowledge.answerQuestion(req.user, req.params.id, req.body || {}, req.ip)); } catch (err) { next(err); }
+});
+router.get('/leads/:id/knowledge', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await knowledge.leadHelp(req.user, req.params.id)); } catch (err) { next(err); }
+});
+router.post('/leads/:id/knowledge/questions', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
+  try { success(res, await knowledge.askQuestion(req.user, req.params.id, req.body || {}, req.ip)); } catch (err) { next(err); }
 });
 router.patch('/staff/:id/call-phone', validateObjectId('id'), requirePermission('STAFF'), async (req, res, next) => {
   try { success(res, await telephony.setCallPhone(req.params.id, req.body?.callPhone, req.user, req.ip)); } catch (err) { next(err); }
@@ -215,7 +272,12 @@ router.get('/inventory/summary',         requirePermission('LISTINGS'), projectC
 router.get('/inventory/export',          requirePermission('LISTINGS'), projectCtrl.inventoryExport);
 router.post('/inventory/units/bulk-status', requirePermission('LISTINGS'), projectCtrl.inventoryBulkStatus);
 router.patch('/inventory/units/:unitId/status', validateObjectId('unitId'), requirePermission('LISTINGS'), projectCtrl.inventorySetStatus);
+router.patch('/inventory/units/:unitId/info', validateObjectId('unitId'), requirePermission('LISTINGS'), projectCtrl.inventorySetUnitInfo); // unit info sheet
 router.post('/projects/:id/units/import', validateObjectId('id'), requirePermission('LISTINGS'), projectCtrl.inventoryImport);
+// Give a live listing its units: make the project from the listing (or pick one) and link them; unlink undoes a mistake (8 Dec 2026).
+router.get('/inventory/linkable-projects', requirePermission('LISTINGS'), listingLink.projectsCtrl);
+router.post('/listings/:id/link-project',   validateObjectId('id'), requirePermission('LISTINGS'), listingLink.linkCtrl);
+router.post('/listings/:id/unlink-project', validateObjectId('id'), requirePermission('LISTINGS'), listingLink.unlinkCtrl);
 // R28 — admin-only; a builder cannot set their own brokerage rate.
 router.patch('/projects/:id/brokerage',       requirePermission('COMMISSION'), projectCtrl.setBrokerage);
 

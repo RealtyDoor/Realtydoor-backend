@@ -8,6 +8,7 @@ const dataAckCtrl = require('./dataAck.controller');
 const projectCtrl = require('../projects/project.controller');
 const referralCtrl = require('../referrals/referral.controller');
 const builderInvoiceCtrl = require('../projects/builderInvoice.controller');
+const brokerInventory = require('../projects/brokerInventory');
 const { authenticate } = require('../../middleware/auth');
 const { validateObjectId } = require('../../middleware/validateObjectId');
 const { requirePartner } = require('../../middleware/requireRole');
@@ -87,8 +88,13 @@ router.post('/projects/:id/units',           requireKyc, projectCtrl.addUnit);
 router.post('/projects/:id/units/bulk',      requireKyc, projectCtrl.bulkAddUnits);
 router.patch('/projects/:id/units/:unitId',          requireKyc, projectCtrl.updateUnit);
 router.patch('/projects/:id/units/:unitId/status',   requireKyc, projectCtrl.setUnitStatus);
+router.patch('/projects/:id/units/:unitId/info',     requireKyc, projectCtrl.setUnitInfo); // unit info sheet (6 Dec 2026)
 router.delete('/projects/:id/units/:unitId',         requireKyc, projectCtrl.deleteUnit);
 // R28 — builder's own brokerage invoices (admin creates; builder views).
+// Approved projects and their units, read only, for every verified partner (owner, 8 Dec 2026).
+router.get('/project-inventory',     requireKyc, brokerInventory.listCtrl);
+router.get('/project-inventory/:id', requireKyc, validateObjectId('id'), brokerInventory.getCtrl);
+
 router.get('/builder-invoices', requireKyc, builderInvoiceCtrl.listMine);
 
 // Finance/escrow summary (KYC required)

@@ -1,3 +1,4 @@
+const { literal } = require('../../lib/searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 // Reception desk (23 Nov 2026). A receptionist (staff role RECEPTION, an ADMIN-role account locked to /api/reception by
 // lib/staffLockdown.js) records each site visit: the buyer, when, who hosted them, a photo, and the buyer's visit code when they have it.
 // A correct code completes the visit through the broker's own path (leads.service completeVisitWithCode), so every guard and the
@@ -42,7 +43,7 @@ function cardFor(lead) {
 async function searchLeads(q) {
   const text = q.trim();
   const digits = text.replace(/\D/g, '');
-  const or = [{ buyerName: { contains: text, mode: 'insensitive' } }];
+  const or = [{ buyerName: { contains: literal(text), mode: 'insensitive' } }];
   if (/^RD-?L/i.test(text) || /^\d{1,6}$/.test(digits)) or.push({ refCode: { contains: text.toUpperCase() } });
   if (digits.length >= 4) or.push({ buyerPhone: { endsWith: digits.slice(-10) } });
   const leads = await prisma.lead.findMany({

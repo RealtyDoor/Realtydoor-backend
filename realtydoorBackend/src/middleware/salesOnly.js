@@ -21,6 +21,18 @@ const ALLOWED = [
   ['POST', new RegExp(`^/leads/${ID}/call/?$`, 'i')],
   ['GET', new RegExp(`^/leads/${ID}/calls/?$`, 'i')],
   ['GET', /^\/calls\/missed\/?$/],
+  // AI calls (Preeti): see the briefs, see what Preeti would say, start an AI call on one's own lead, see its AI calls. Changing a
+  // brief is manager-only (LEADS) and stays outside this list.
+  ['GET', /^\/ai-calls\/briefs\/?$/],
+  ['GET', new RegExp(`^/leads/${ID}/ai-call/preview/?$`, 'i')],
+  ['POST', new RegExp(`^/leads/${ID}/ai-call/?$`, 'i')],
+  ['GET', new RegExp(`^/leads/${ID}/ai-calls/?$`, 'i')],
+  // Knowledge base: read scripts, guides and answered questions; project help on a lead; note a question nobody could answer.
+  ['GET', /^\/knowledge\/scripts\/?$/],
+  ['GET', /^\/knowledge\/guides\/?$/],
+  ['GET', /^\/knowledge\/questions\/?$/],
+  ['GET', new RegExp(`^/leads/${ID}/knowledge/?$`, 'i')],
+  ['POST', new RegExp(`^/leads/${ID}/knowledge/questions/?$`, 'i')],
   ['POST', new RegExp(`^/calls/${ID}/called-back/?$`, 'i')],
 ];
 

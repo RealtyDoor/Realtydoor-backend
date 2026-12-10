@@ -122,6 +122,17 @@ const ALLOWED = [
   'GET /api/admin/leads/:id/calls',
   'GET /api/admin/calls/missed',
   'POST /api/admin/calls/:id/called-back',
+  // AI calls with Ringg ("Preeti", 3 Dec 2026): read briefs, preview, start and list on their own leads; changing a brief is manager-only
+  'GET /api/admin/ai-calls/briefs',
+  'GET /api/admin/leads/:id/ai-call/preview',
+  'POST /api/admin/leads/:id/ai-call',
+  'GET /api/admin/leads/:id/ai-calls',
+  // knowledge base (3 Dec 2026): read-only for a BDE, plus project help and noting an unanswered question on their own lead
+  'GET /api/admin/knowledge/scripts',
+  'GET /api/admin/knowledge/guides',
+  'GET /api/admin/knowledge/questions',
+  'GET /api/admin/leads/:id/knowledge',
+  'POST /api/admin/leads/:id/knowledge/questions',
 ].sort();
 
 describe('isSalesOnly', () => {

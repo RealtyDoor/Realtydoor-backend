@@ -22,7 +22,7 @@ const FORBIDDEN_FIELDS = ['publishStatus', 'isVerified', 'partnerId', 'slug', 'i
 const HIGH_IMPACT_FIELDS = [
   'price', 'monthlyRent', 'carpetArea', 'builtUpArea', 'plotArea',
   'address', 'locality', 'city', 'pincode', 'latitude', 'longitude',
-  'reraNumber', 'propertyType', 'listingType', 'bhk', 'possessionDate',
+  'reraNumber', 'reraApplicable', 'propertyType', 'listingType', 'bhk', 'possessionDate',
 ];
 
 function impactOf(field) {

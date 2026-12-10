@@ -1,4 +1,5 @@
 'use strict';
+const { literal } = require('./searchText'); // text a person typed is searched as plain text, never a pattern (10 Dec 2026)
 
 // The status and search part of the admin leads list (23 Nov 2026), shared by the sales-aware and the older list paths.
 // - status: one status or several, comma-separated ("SITE_VISIT_SCHEDULED,SITE_VISIT_DONE" for the "In progress" chip). Unknown values
@@ -20,9 +21,9 @@ function searchOr(raw) {
   const text = typeof raw === 'string' ? raw.trim().slice(0, 100) : '';
   if (!text) return null;
   const or = [
-    { refCode: { contains: text, mode: 'insensitive' } },
-    { buyerName: { contains: text, mode: 'insensitive' } },
-    { buyerEmail: { contains: text, mode: 'insensitive' } },
+    { refCode: { contains: literal(text), mode: 'insensitive' } },
+    { buyerName: { contains: literal(text), mode: 'insensitive' } },
+    { buyerEmail: { contains: literal(text), mode: 'insensitive' } },
   ];
   const digits = text.replace(/\D/g, '');
   if (digits.length >= 3 && digits.length === text.replace(/[\s+()-]/g, '').length) or.push({ buyerPhone: { contains: digits.slice(-10) } });

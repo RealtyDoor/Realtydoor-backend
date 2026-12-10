@@ -17,14 +17,27 @@ async function assertOwnsProject(projectId, builderId) {
   return project;
 }
 
-const UNIT_FIELDS = ['unitNumber', 'unitType', 'bhk', 'carpetArea', 'builtUpArea', 'price', 'floorNumber'];
+const UNIT_FIELDS = ['unitNumber', 'unitType', 'bhk', 'carpetArea', 'builtUpArea', 'price', 'floorNumber', 'tower', 'facing',
+  'phase', 'share', 'cornerSite', 'plotDimensions', 'plotArea', 'roadWidth'];
 
 function pickUnitFields(data) {
   return Object.fromEntries(Object.entries(data).filter(([k]) => UNIT_FIELDS.includes(k)));
 }
 
+// The same unit number in another case ("a-101" next to "A-101") is the same unit to a builder and a buyer. The bulk import already
+// refused it; a single add or a rename did not (break test, 8 Dec 2026). The database index is case-sensitive, so this check is here.
+async function assertNumberFree(projectId, unitNumber, exceptId = null) {
+  if (unitNumber === undefined) return;
+  const key = String(unitNumber).trim().toLowerCase();
+  const rows = await prisma.projectUnit.findMany({ where: { projectId }, select: { id: true, unitNumber: true } });
+  if (rows.some((r) => r.id !== exceptId && r.unitNumber.trim().toLowerCase() === key)) {
+    throw new ApiError(409, `Unit "${unitNumber}" already exists in this project`, { code: 'UNIT_NUMBER_TAKEN' });
+  }
+}
+
 async function addUnit(projectId, builderId, data) {
   await assertOwnsProject(projectId, builderId);
+  await assertNumberFree(projectId, data.unitNumber);
   try {
     const unit = await prisma.projectUnit.create({ data: { ...pickUnitFields(data), projectId } });
     await inventory.syncProjectListingFigures(projectId);
@@ -56,7 +69,15 @@ async function updateUnit(projectId, unitId, builderId, data) {
   if (unit.status === 'SOLD' && fields.price !== undefined && fields.price !== unit.price) {
     throw new ApiError(409, 'This unit is sold, so its price can no longer be changed. Contact support if the price was entered wrongly.', { code: 'UNIT_SOLD_PRICE_LOCKED' });
   }
-  const updated = await prisma.projectUnit.update({ where: { id: unitId }, data: fields });
+  if (fields.unitNumber !== undefined && fields.unitNumber !== unit.unitNumber) await assertNumberFree(projectId, fields.unitNumber, unitId);
+  let updated;
+  try {
+    updated = await prisma.projectUnit.update({ where: { id: unitId }, data: fields });
+  } catch (err) {
+    // Two renames at once to the same number: the index refuses the second (it used to come back as a 500).
+    if (err.code === 'P2002') throw new ApiError(409, `Unit "${fields.unitNumber}" already exists in this project`, { code: 'UNIT_NUMBER_TAKEN' });
+    throw err;
+  }
   await inventory.syncProjectListingFigures(projectId);
   return updated;
 }
