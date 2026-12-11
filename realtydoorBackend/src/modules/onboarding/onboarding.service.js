@@ -365,7 +365,7 @@ async function convertToListingLocked(adminId, id, { partnerId, ownedByRealtydoo
   if (partner.isSuspended) throw new ApiError(400, 'This partner is suspended. Choose another partner, or lift the suspension first.', { code: 'PARTNER_SUSPENDED' });
 
   if (createProject && row.propertyType !== 'NEW_PROJECT') throw new ApiError(400, 'Only a new project can also become a builder project record.', { code: 'PROJECT_ONLY_FOR_NEW_PROJECT' });
-  const { payload, problems, files, project: projectPlan } = buildListing(row);
+  const { payload, problems, files, notCopied, project: projectPlan } = buildListing(row);
   if (problems.length) throw new ApiError(400, 'Some details are still missing for a listing.', { code: 'CONVERT_INCOMPLETE', problems });
   if (createProject && !projectPlan.canCreate) throw new ApiError(400, 'The project record needs the address, locality, city, state, pincode and a description first.', { code: 'PROJECT_INCOMPLETE' });
 
@@ -400,6 +400,15 @@ async function convertToListingLocked(adminId, id, { partnerId, ownedByRealtydoo
     if (project) await prisma.project.delete({ where: { id: project.id } }).catch((e) => logger.warn('[onboarding] could not remove the project after a failed convert', { error: e.message }));
     await Promise.all(copied.map((k) => deleteFile(k).catch(() => {})));
     throw err;
+  }
+
+  // Answers no listing field took (owner, 10 Dec 2026): kept on the listing as facts (buyers) and adminFacts (admin only).
+  // After the listing exists and outside the rollback above: a failure here must not delete the files the listing now uses.
+  const { factsFromAnswers } = require('../../lib/listingFacts');
+  const extra = factsFromAnswers(row.propertyType, row.data || {}, notCopied);
+  if (extra.facts || extra.adminFacts) {
+    await prisma.property.update({ where: { id: property.id }, data: { ...(extra.facts && { facts: extra.facts }), ...(extra.adminFacts && { adminFacts: extra.adminFacts }) } })
+      .catch((e) => logger.warn('[onboarding] listing created, but its extra details were not saved', { propertyId: property.id, error: e.message }));
   }
 
   // The project's id is kept on the request as a system note, so it can still be found after the answer screen is gone.

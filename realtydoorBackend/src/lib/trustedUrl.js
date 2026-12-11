@@ -7,6 +7,8 @@
 function trustedHosts(env = process.env) {
   const hosts = new Set();
   if (env.AWS_S3_BUCKET && env.AWS_REGION) hosts.add(`${env.AWS_S3_BUCKET}.s3.${env.AWS_REGION}.amazonaws.com`.toLowerCase());
+  const cdn = require('./mediaHost').cdnHost(env); // our CloudFront host for site pictures, when set
+  if (cdn) hosts.add(cdn);
   for (const h of String(env.TRUSTED_MEDIA_HOSTS || '').split(',')) {
     const host = h.trim().toLowerCase();
     if (host) hosts.add(host);

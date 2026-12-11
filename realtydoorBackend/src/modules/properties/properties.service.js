@@ -223,12 +223,12 @@ const PUBLIC_PROPERTY_FIELDS = [
   'openSpacePct', 'totalUnits', 'unitConfigurations', 'priceMax', 'address', 'locality', 'city', 'state', 'pincode', 'latitude',
   'longitude', 'nearbyLandmarks', 'mapLink', 'mapLinkLatitude', 'mapLinkLongitude', 'locationSource', 'locationVerifiedAt',
   'isVerified', 'verifiedAt', 'reraNumber', 'reraApplicable', 'bankApprovals', 'images', 'videos', 'coverImageIndex', 'floorPlanUrl', 'virtualTourUrl',
-  'videoUrl', 'amenities', 'societyFeatures', 'metaTitle', 'metaDescription', 'partnerId', 'createdAt', 'updatedAt',
+  'videoUrl', 'amenities', 'societyFeatures', 'metaTitle', 'metaDescription', 'partnerId', 'createdAt', 'updatedAt', 'facts',
 ];
 const PRIVATE_PROPERTY_FIELDS = [
   'rejectionNote', 'adminEditNote', 'requestedChanges', 'requestedChangesNote', 'changesRequestedAt', 'changesRequestedByAdminId',
   'partnerPinLatitude', 'partnerPinLongitude', 'locationVerifiedByAdminId', 'isMortgaged', 'mortgageLender', 'loanNocStatus',
-  'loanNocUrl', 'hasCoOwners', 'documents', 'commissionSplitOffer', 'b2bUrgent', 'availabilityChangedAt',
+  'loanNocUrl', 'hasCoOwners', 'documents', 'commissionSplitOffer', 'b2bUrgent', 'availabilityChangedAt', 'adminFacts',
 ];
 function pickPublicProperty(property) {
   const out = {};

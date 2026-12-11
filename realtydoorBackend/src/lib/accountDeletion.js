@@ -126,13 +126,7 @@ async function assertLeadNotPaused(buyerId) {
 
 /** The storage key of a file on our own bucket, or null for any other link. */
 function bucketKeyOf(url, env = process.env) {
-  if (typeof url !== 'string') return null;
-  let u;
-  try { u = new URL(url); } catch { return null; }
-  if (u.protocol !== 'https:' || u.host !== `${env.AWS_S3_BUCKET}.s3.${env.AWS_REGION}.amazonaws.com`) return null;
-  let key;
-  try { key = decodeURIComponent(u.pathname.slice(1)); } catch { return null; }
-  return key && !key.split('/').includes('..') ? key : null;
+  return require('./mediaHost').keyOfOwnUrl(url, env); // the bucket's own address or our CloudFront host
 }
 
 /** The key of a file in the buyer-document folder (documents/), or null. */

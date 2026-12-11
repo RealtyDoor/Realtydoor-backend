@@ -2,6 +2,7 @@ jest.mock('../../src/lib/prisma', () => ({
   onboardingRequest: { findUnique: jest.fn(), update: jest.fn() },
   user: { findFirst: jest.fn() },
   project: { create: jest.fn(), delete: jest.fn() },
+  property: { update: jest.fn().mockResolvedValue({}) },
   counter: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({}) }, // the key lock (lib/keyLock)
 }));
 jest.mock('../../src/lib/auditLog', () => ({ createAuditLog: jest.fn().mockResolvedValue({}) }));
@@ -134,6 +135,14 @@ describe('converting', () => {
     expect(prisma.user.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'a1', role: 'ADMIN' });
     expect(createProperty.mock.calls[0][1]).toBe('a1');
     expect(out.partnerName).toBe('Realtydoor');
+  });
+  test('answers with no listing field are kept on the listing as facts (10 Dec 2026)', async () => {
+    prisma.onboardingRequest.findUnique.mockResolvedValue(ready({ data: { ...ready().data, approvingAuthority: 'BDA', titleClear: 'yes' } }));
+    await service.convertToListing('a1', 'r1', { partnerId: 'p1' }, '1.1.1.1');
+    expect(prisma.property.update).toHaveBeenCalledWith({ where: { id: 'prop1' }, data: {
+      facts: { type: 'FLAT', items: [{ key: 'approvingAuthority', value: 'BDA' }] },
+      adminFacts: { type: 'FLAT', items: [{ key: 'titleClear', value: 'Yes' }] },
+    } });
   });
   test('incomplete details are refused with the list, before any file is copied', async () => {
     prisma.onboardingRequest.findUnique.mockResolvedValue(ready({ data: { locality: 'Hebbal' } }));

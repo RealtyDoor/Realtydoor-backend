@@ -151,7 +151,14 @@ const posInt = z.number().int().positive();
 const nonNegInt = z.number().int().min(0);
 const list = (max, itemMax) => z.array(np(z.string().trim().min(1).max(itemMax))).max(max);
 
+// Facts kept from onboarding (10 Dec 2026): { type, items: [{ key, value }] }. Admin only; partners cannot write them.
+const factsSchema = z.object({
+  type: z.string().trim().max(40),
+  items: z.array(z.object({ key: z.string().trim().min(1).max(60), value: z.string().trim().min(1).max(2000) })).max(60),
+}).nullable();
 const editPropertySchema = z.object({
+  facts:           factsSchema,
+  adminFacts:      factsSchema,
   // basics
   title:           np(z.string().min(5).max(200)),
   description:     np(z.string().min(20).max(5000)),

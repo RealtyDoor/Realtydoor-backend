@@ -123,4 +123,31 @@ async function deleteUnit(projectId, unitId, builderId) {
   return removed;
 }
 
-module.exports = { addUnit, bulkAddUnits, updateUnit, setUnitStatus, deleteUnit };
+// Admin edits a unit's details from a listing or the inventory (owner, 10 Dec 2026). Same rules as the builder's edit, with one
+// difference: admin may correct the price of a sold unit (the builder must ask support), and every edit is in the audit log.
+async function adminUpdateUnit(unitId, adminId, data, ip) {
+  const unit = await prisma.projectUnit.findUnique({ where: { id: unitId } });
+  if (!unit) throw new ApiError(404, 'Unit not found');
+  const fields = pickUnitFields(data);
+  if (fields.unitNumber !== undefined && fields.unitNumber !== unit.unitNumber) await assertNumberFree(unit.projectId, fields.unitNumber, unitId);
+  let updated;
+  try {
+    updated = await prisma.projectUnit.update({ where: { id: unitId }, data: fields });
+  } catch (err) {
+    if (err.code === 'P2002') throw new ApiError(409, `Unit "${fields.unitNumber}" already exists in this project`, { code: 'UNIT_NUMBER_TAKEN' });
+    throw err;
+  }
+  const changed = Object.keys(fields).filter((k) => JSON.stringify(fields[k]) !== JSON.stringify(unit[k]));
+  if (changed.length) {
+    const { createAuditLog } = require('../../lib/auditLog');
+    await createAuditLog({
+      adminId, action: 'INVENTORY_UNIT_EDITED', targetType: 'ProjectUnit', targetId: unitId, ipAddress: ip,
+      before: Object.fromEntries(changed.map((k) => [k, unit[k] ?? null])), after: Object.fromEntries(changed.map((k) => [k, fields[k] ?? null])),
+      metadata: { projectId: unit.projectId, unitNumber: updated.unitNumber },
+    }).catch(() => null);
+  }
+  await inventory.syncProjectListingFigures(unit.projectId);
+  return updated;
+}
+
+module.exports = { addUnit, bulkAddUnits, updateUnit, setUnitStatus, deleteUnit, adminUpdateUnit };

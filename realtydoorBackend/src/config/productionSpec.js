@@ -91,6 +91,7 @@ const SPEC = [
   e('AWS_ACCESS_KEY_ID', 'aws', 'Local key pair only. On AWS leave both unset so the task role supplies credentials (set both or neither).', { secret: true, example: '' }),
   e('AWS_SECRET_ACCESS_KEY', 'aws', 'See AWS_ACCESS_KEY_ID.', { secret: true, example: '' }),
   e('TRUSTED_MEDIA_HOSTS', 'aws', 'Extra hosts (besides the bucket) whose https links count as our own media.', { example: '' }),
+  e('MEDIA_CDN_HOST', 'aws', 'CloudFront host for site pictures (docs PROD_PHOTOS_FIX.md, Option B). Unset: pictures link to the bucket.', { example: 'media.realtydoor.com' }),
 
   // ── Network, limits and timeouts ─────────────────────────────────────
   e('TRUST_PROXY_HOPS', 'net', 'How many proxies sit in front of the API: 2 behind Cloudflare plus a tunnel or ALB. Too low and every visitor looks like one address.', { default: '1', example: '1', launchRequired: true }),

@@ -87,6 +87,12 @@ async function setUnitInfo(req, res, next) {
     success(res, await unitInfoSvc.setByBuilder(req.params.id, req.params.unitId, req.user, data, req.ip), 'Unit info saved');
   } catch (err) { next(err); }
 }
+async function inventoryUpdateUnit(req, res, next) {
+  try {
+    const data = unitSchema.partial().parse(req.body || {});
+    success(res, await unitSvc.adminUpdateUnit(req.params.unitId, req.user.id, data, req.ip), 'Unit updated');
+  } catch (err) { next(err); }
+}
 async function inventorySetUnitInfo(req, res, next) {
   try {
     const data = unitInfoSchema.parse(req.body || {});
@@ -210,7 +216,7 @@ async function inventoryImport(req, res, next) {
 }
 
 module.exports = {
-  setUnitInfo, inventorySetUnitInfo,
+  setUnitInfo, inventorySetUnitInfo, inventoryUpdateUnit,
   inventoryList, inventorySummary, inventorySetStatus, inventoryBulkStatus, inventoryExport, inventoryImport,
   search, getBySlug,
   create, getMine, listMine, update, addUnit, bulkAddUnits, updateUnit, setUnitStatus, deleteUnit,

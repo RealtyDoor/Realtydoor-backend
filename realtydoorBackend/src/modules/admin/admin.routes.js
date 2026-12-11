@@ -272,6 +272,7 @@ router.get('/inventory/summary',         requirePermission('LISTINGS'), projectC
 router.get('/inventory/export',          requirePermission('LISTINGS'), projectCtrl.inventoryExport);
 router.post('/inventory/units/bulk-status', requirePermission('LISTINGS'), projectCtrl.inventoryBulkStatus);
 router.patch('/inventory/units/:unitId/status', validateObjectId('unitId'), requirePermission('LISTINGS'), projectCtrl.inventorySetStatus);
+router.patch('/inventory/units/:unitId', validateObjectId('unitId'), requirePermission('LISTINGS'), projectCtrl.inventoryUpdateUnit); // edit a unit's details (10 Dec 2026)
 router.patch('/inventory/units/:unitId/info', validateObjectId('unitId'), requirePermission('LISTINGS'), projectCtrl.inventorySetUnitInfo); // unit info sheet
 router.post('/projects/:id/units/import', validateObjectId('id'), requirePermission('LISTINGS'), projectCtrl.inventoryImport);
 // Give a live listing its units: make the project from the listing (or pick one) and link them; unlink undoes a mistake (8 Dec 2026).

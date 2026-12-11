@@ -218,7 +218,7 @@ async function getListing(partnerId, id) {
   const property = await prisma.property.findFirst({ where: { id, partnerId } });
   if (!property) throw new ApiError(404, 'Listing not found');
   // Audit Nov 2026 (P19). Staff-only notes and ids are not part of the partner's view of their own listing.
-  for (const k of ['adminEditNote', 'changesRequestedByAdminId']) delete property[k];
+  for (const k of ['adminEditNote', 'changesRequestedByAdminId', 'adminFacts']) delete property[k]; // adminFacts: legal answers, admin only (10 Dec 2026)
   return property;
 }
 

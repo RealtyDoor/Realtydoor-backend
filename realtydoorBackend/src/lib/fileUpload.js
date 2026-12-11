@@ -1,4 +1,5 @@
 const { S3Client, PutObjectCommand, DeleteObjectCommand, CopyObjectCommand } = require('@aws-sdk/client-s3');
+const { urlForKey } = require('./mediaHost');
 const multer = require('multer');
 const { randomUUID } = require('crypto');
 const path = require('path');
@@ -75,7 +76,7 @@ async function s3Upload(buffer, folder, originalname, mimetype) {
   }));
 
   return {
-    url: `https://${BUCKET}.s3.${REGION}.amazonaws.com/${key}`,
+    url: urlForKey(key), // a CloudFront link for site pictures once MEDIA_CDN_HOST is set (lib/mediaHost)
     key,
   };
 }
@@ -164,7 +165,7 @@ async function copyFile(srcKey, destFolder) {
     Bucket: BUCKET, Key: key, CopySource: `${BUCKET}/${encodeURIComponent(srcKey).replace(/%2F/g, '/')}`,
     ContentType: CONTENT_TYPE_BY_EXT[ext] || 'application/octet-stream', MetadataDirective: 'REPLACE',
   }));
-  return { url: `https://${BUCKET}.s3.${REGION}.amazonaws.com/${key}`, key };
+  return { url: urlForKey(key), key };
 }
 
 // Stores bytes we fetched ourselves (a call recording) under a fixed key. The folder must be private (see lib/signedUrls.js).

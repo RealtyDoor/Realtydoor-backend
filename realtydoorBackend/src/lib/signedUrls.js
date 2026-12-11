@@ -11,9 +11,8 @@ const logger = require('./logger');
 // Audit Nov 2026 (A1). The rule is now the other way round, to match the bucket policy: a file is private unless its folder is in
 // PUBLIC_PREFIXES, so receipts, video tours and any folder added later are signed without anyone remembering to list them.
 // Keep this list the same as the "PublicReadSiteMediaOnly" statement of the bucket policy (docs/AUDIT_2026-11.md, A1 plan).
-const PUBLIC_PREFIXES = ['properties/', 'blog/', 'admin-cms/', 'partners/profile-photos/', 'microsites/', 'realtydoor/properties/'];
-// Private although they sit inside a public folder.
-const PRIVATE_PREFIXES = ['properties/documents/'];
+// One list for the whole backend (lib/mediaHost). Private although inside a public folder: properties/documents/.
+const { PUBLIC_PREFIXES, PRIVATE_PREFIXES } = require('./mediaHost');
 const isPrivateKey = (key) => PRIVATE_PREFIXES.some((p) => key.startsWith(p)) || !PUBLIC_PREFIXES.some((p) => key.startsWith(p));
 const DEFAULT_EXPIRY_SECONDS = 15 * 60;
 

@@ -159,6 +159,11 @@ model Property {
   videoUrl        String?
   documents       Json[] // [{ name, url, uploadedAt }] — brochure, sale agreement, RERA cert, etc.
 
+  // Onboarding answers that have no listing field of their own (owner, 10 Dec 2026): { type, items: [{ key, value }] }.
+  // `type` is the onboarding form type the labels come from. facts: buyers see them. adminFacts: admin only (legal answers).
+  facts           Json?
+  adminFacts      Json?
+
   // Amenities
   amenities       String[]
   societyFeatures String[]
