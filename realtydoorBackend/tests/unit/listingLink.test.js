@@ -32,7 +32,7 @@ describe('Set up units', () => {
     const data = prisma.project.create.mock.calls[0][0].data;
     expect(data).toMatchObject({ title: 'Aashrithaa Divine', locality: 'Jigani', pincode: '560105', reraProjectNumber: 'PRM/KA/1', builderId: 'owner1', publishStatus: 'APPROVED', reviewedByAdminId: 'admin1' });
     expect(data.slug).toMatch(/^aashrithaa-divine-\d+$/);
-    expect(prisma.property.updateMany).toHaveBeenCalledWith({ where: { id: 'l1', projectId: null }, data: { projectId: 'np1' } });
+    expect(prisma.property.updateMany).toHaveBeenCalledWith({ where: { id: 'l1', OR: [{ projectId: null }, { projectId: { isSet: false } }] }, data: { projectId: 'np1' } });
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'LISTING_PROJECT_LINKED', targetId: 'l1', after: { projectId: 'np1', createdProject: true } }));
   });
   test('a double click: the second loses the race, its project is removed, and it says the listing is already set up', async () => {

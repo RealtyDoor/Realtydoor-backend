@@ -62,7 +62,11 @@ async function linkListing(propertyId, { projectId } = {}, adminId, ip) {
     created = true;
   }
 
-  const { count } = await prisma.property.updateMany({ where: { id: propertyId, projectId: null }, data: { projectId: project.id } });
+  // A listing saved without the field (made from an onboarding request) has no projectId at all, which `projectId: null` does not
+  // match in MongoDB, so linking it always looked like a lost race (11 Dec 2026, Vrunda City).
+  const { count } = await prisma.property.updateMany({
+    where: { id: propertyId, OR: [{ projectId: null }, { projectId: { isSet: false } }] }, data: { projectId: project.id },
+  });
   if (!count) {
     if (created) { try { await prisma.project.delete({ where: { id: project.id } }); } catch { /* left empty and unlinked; harmless */ } }
     const now = await readListing(propertyId);
