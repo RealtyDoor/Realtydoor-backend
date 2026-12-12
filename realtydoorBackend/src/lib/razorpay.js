@@ -7,9 +7,18 @@ const razorpay = new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
+// RazorpayX (payouts) has its own live key pair, separate from the payment gateway's (12 Dec 2026). Contacts, fund accounts,
+// validations and payouts go through this client; with no RAZORPAYX_* keys set it is the payment client (test mode shares one pair).
+const razorpayX = process.env.RAZORPAYX_KEY_ID && process.env.RAZORPAYX_KEY_SECRET
+  ? new Razorpay({ key_id: process.env.RAZORPAYX_KEY_ID, key_secret: process.env.RAZORPAYX_KEY_SECRET })
+  : razorpay;
+const payoutKeyId = () => process.env.RAZORPAYX_KEY_ID || process.env.RAZORPAY_KEY_ID || '';
+
 // Audit Nov 2026 (F16). No Razorpay call waits for ever: after this a call fails as an unknown answer, which the payout code already
 // treats as "do not roll back, look it up". RAZORPAY_TIMEOUT_MS changes it.
-if (razorpay.api?.rq?.defaults) razorpay.api.rq.defaults.timeout = Number(process.env.RAZORPAY_TIMEOUT_MS) || 30000;
+for (const c of [razorpay, razorpayX]) if (c.api?.rq?.defaults) c.api.rq.defaults.timeout = Number(process.env.RAZORPAY_TIMEOUT_MS) || 30000;
+// Payment endpoints (refund lists) use the payment key; everything else raw here is RazorpayX.
+const clientFor = (url) => (String(url).startsWith('/v1/payments') ? razorpay : razorpayX);
 
 // razorpay@2.9.x has no `contacts`, `payouts`, or fund-account-validation
 // resource wrappers, and its own `api.post()` helper doesn't forward custom
@@ -24,7 +33,7 @@ function normalizeRawApiError(err) {
 
 async function rawPost(url, data, headers) {
   try {
-    const res = await razorpay.api.rq.post(url, data, headers ? { headers } : undefined);
+    const res = await clientFor(url).api.rq.post(url, data, headers ? { headers } : undefined);
     return res.data;
   } catch (err) {
     normalizeRawApiError(err);
@@ -33,7 +42,7 @@ async function rawPost(url, data, headers) {
 
 async function rawGet(url) {
   try {
-    const res = await razorpay.api.rq.get(url);
+    const res = await clientFor(url).api.rq.get(url);
     return res.data;
   } catch (err) {
     normalizeRawApiError(err);
@@ -66,7 +75,7 @@ async function createPayoutContact(name, email, phone) {
 }
 
 async function createPayoutFundAccount(contactId, name, ifsc, accountNumber) {
-  return razorpay.fundAccount.create({
+  return razorpayX.fundAccount.create({
     contact_id: contactId,
     account_type: 'bank_account',
     bank_account: { name, ifsc, account_number: accountNumber },
@@ -135,7 +144,7 @@ function sleep(ms) {
 // proceeds anyway, rather than blocking release on a check that can't always
 // run. label is 'seller' or 'partner', used only for logging.
 async function validateFundAccountOrWarn(fundAccountId, label) {
-  if (process.env.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) return;
+  if (payoutKeyId().startsWith('rzp_test_')) return;
 
   let validation;
   try {
@@ -243,4 +252,5 @@ module.exports = {
   // current status (GET /v1/payouts/:id) without duplicating rawGet's
   // auth/error-shape handling.
   rawGet,
+  razorpayX,
 };

@@ -57,6 +57,8 @@ const SPEC = [
   e('RAZORPAY_KEY_ID', 'pay', 'Razorpay key id. Real go-live: the live key (rzp_live_). A staging run may use a test key.', { boot: 'required', example: 'rzp_test_xxxx', pattern: /^rzp_live_/, patternHint: 'must be a live key (rzp_live_)' }),
   e('RAZORPAY_KEY_SECRET', 'pay', 'Razorpay key secret (the same pair as the key id).', { boot: 'required', secret: true, example: '' }),
   e('RAZORPAY_WEBHOOK_SECRET', 'pay', 'Signing secret of the Razorpay webhook. A new secret for production.', { boot: 'required', secret: true, example: '' }),
+  e('RAZORPAYX_KEY_ID', 'pay', 'RazorpayX live key id for payouts (its own pair since 12 Dec 2026); unset = the payment key.', { example: 'rzp_live_xxxxxxxx' }),
+  e('RAZORPAYX_KEY_SECRET', 'pay', 'RazorpayX live key secret for payouts; unset = the payment key secret.', { secret: true, example: '' }),
   e('RAZORPAYX_ACCOUNT_NUMBER', 'pay', 'The RazorpayX current account that payouts are made from.', { boot: 'required', example: '' }),
   e('RAZORPAY_TIMEOUT_MS', 'pay', 'Longest wait for a Razorpay call, in milliseconds.', { default: '30000', example: '' }),
 
