@@ -21,9 +21,12 @@ const QUALIFICATION_STATUSES = ['AWAITING_ADMIN', 'UNASSIGNED'];
 function salesAccess(user) {
   const held = user?.adminPermissions || [];
   const full = user?.staffRole == null || user?.staffRole === 'SUPER_ADMIN';
-  const manager = full || held.includes('LEADS');
+  // A sales manager (SALES_TEAM, 12 Dec 2026) manages the sales layer like a LEADS manager (every lead, moves owners, sees call numbers),
+  // but the route lock (middleware/salesOnly.js) keeps them to the sales screens, and they may hand a lead only to a BDE.
+  const teamLead = !full && !held.includes('LEADS') && held.includes('SALES_TEAM');
+  const manager = full || held.includes('LEADS') || teamLead;
   const bde = !manager && held.includes('SALES');
-  return { manager, bde, canWork: manager || bde };
+  return { manager, bde, teamLead, canWork: manager || bde };
 }
 
 /**
@@ -157,6 +160,18 @@ function planSalesChange(lead, body, access, now = new Date()) {
       if (Number.isNaN(when.getTime())) throw new ApiError(400, 'That follow-up date is not valid.');
       data.nextFollowUpAt = when;
       said.push({ followUp: when });
+    }
+  }
+  // Site visit the buyer agreed to on the call (role split, 12 Dec 2026). The BDE books the date; the partner's own visit flow (OTP, code)
+  // starts later, once the lead is handed over. salesVisitBookedAt is the first booking, kept when the date moves (for the team view).
+  if (body.salesVisitAt !== undefined) {
+    if (body.salesVisitAt === null) { if (lead.salesVisitAt) { data.salesVisitAt = null; said.push('Visit booking removed'); } }
+    else {
+      const when = new Date(body.salesVisitAt);
+      if (Number.isNaN(when.getTime())) throw new ApiError(400, 'That visit date is not valid.');
+      data.salesVisitAt = when;
+      if (!lead.salesVisitBookedAt) data.salesVisitBookedAt = now;
+      said.push(`Visit booked for ${when.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}`);
     }
   }
   if (TERMINAL.includes(stage)) {

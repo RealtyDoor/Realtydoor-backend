@@ -71,6 +71,9 @@ model Lead {
   ownerStaffId       String?   @db.ObjectId
   ownerAssignedAt    DateTime?
   nextFollowUpAt     DateTime?
+  // A site visit the BDE booked on the call (role split, 12 Dec 2026); first booking time kept for the sales manager's team view.
+  salesVisitAt       DateTime?
+  salesVisitBookedAt DateTime?
   lastContactedAt    DateTime?
   qualifiedAt        DateTime?
   notQualifiedReason String?

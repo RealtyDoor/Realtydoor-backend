@@ -160,7 +160,7 @@ async function getAllLeads(filters, skip, limit, user = null) {
 // buyerId stays null: nobody authenticated, so this is the admin's record of
 // a conversation, not an account's own inquiry (same reasoning as
 // partnerAddLead in leads.service.js).
-async function createLead(data, adminId, ip) {
+async function createLead(data, adminId, ip, opts = {}) {
   let property = null;
   if (data.propertyId) {
     property = await prisma.property.findUnique({
@@ -224,6 +224,7 @@ async function createLead(data, adminId, ip) {
       source: data.source,
       ...(data.campaign && { campaign: data.campaign }),
       addedByAdminId: adminId,
+      ...(opts.ownerStaffId && { ownerStaffId: opts.ownerStaffId, ownerAssignedAt: new Date(), salesStage: 'NEW' }),
       ...(dncSince && { doNotContactAt: dncSince }), // audit Nov 2026 (L3)
       // The validator only accepts the literal boolean true, so by the time
       // this runs consent was given — recorded as the timestamp admin
@@ -2636,6 +2637,7 @@ async function getPartnerById(partnerId) {
       bankLinkedAt: true, panNumber: true,
       isSuspended: true, suspendedAt: true, suspendReason: true,
       createdAt: true,
+      partnerManagerId: true, // role split, 12 Dec 2026: the partner's dedicated manager
       assignedLeads: {
         select: {
           id: true, status: true, buyerName: true, createdAt: true,
@@ -2671,6 +2673,9 @@ async function getPartnerById(partnerId) {
     // second, separately-maintained copy of the same masking logic.
     ...partnerService.maskPayout(partner),
     metrics: { totalLeads, closedLeads, droppedLeads, totalListings, activeListings },
+    partnerManager: partner.partnerManagerId
+      ? await prisma.user.findUnique({ where: { id: partner.partnerManagerId }, select: { id: true, name: true, email: true } })
+      : null,
   };
 }
 

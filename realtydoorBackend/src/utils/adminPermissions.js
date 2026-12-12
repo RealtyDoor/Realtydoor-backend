@@ -23,11 +23,16 @@ const ADMIN_PERMISSION_SCOPES = [
   'PRIVACY',
   // Reception desk (23 Nov 2026): records site visits at the office or site (buyer's visit code + photo, who hosted). Nothing else.
   'RECEPTION',
+  // Role split (12 Dec 2026). PARTNER_MANAGER: the dedicated internal manager of the channel partners assigned to them
+  // (User.partnerManagerId); sees only those partners' KYC, listings, leads, visits and deals. SALES_TEAM: a sales manager over the
+  // telecallers (BDEs): every lead in the sales process and its calls, moves leads between BDEs, sees the team's daily numbers.
+  'PARTNER_MANAGER',
+  'SALES_TEAM',
 ];
 
 // A named staffRole is just a convenient preset — adminPermissions is what
 // actually gets checked (SUPER_ADMIN bypasses it and always passes).
-const ADMIN_STAFF_ROLES = ['SUPER_ADMIN', 'SUPPORT', 'CRM_MANAGER', 'FINANCE_STAFF', 'CONTENT_MANAGER', 'BDE', 'RECEPTION'];
+const ADMIN_STAFF_ROLES = ['SUPER_ADMIN', 'SUPPORT', 'CRM_MANAGER', 'FINANCE_STAFF', 'CONTENT_MANAGER', 'BDE', 'RECEPTION', 'PARTNER_MANAGER', 'SALES_MANAGER'];
 
 const DEFAULT_PERMISSIONS_BY_STAFF_ROLE = {
   SUPER_ADMIN: ADMIN_PERMISSION_SCOPES, // unused in practice — SUPER_ADMIN bypasses the check — kept for directory display consistency.
@@ -40,6 +45,8 @@ const DEFAULT_PERMISSIONS_BY_STAFF_ROLE = {
   BDE: ['SALES'],
   // Receptionist: one screen, records site visits. Locked out of every other route app-wide (lib/staffLockdown.js).
   RECEPTION: ['RECEPTION'],
+  PARTNER_MANAGER: ['PARTNER_MANAGER'],
+  SALES_MANAGER: ['SALES', 'SALES_TEAM'],
 };
 
 // What the admin app needs to show only the screens and buttons this admin may use. `full` mirrors requirePermission:

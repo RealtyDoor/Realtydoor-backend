@@ -7,6 +7,7 @@ const { isLimitedStaff } = require('../lib/staffLockdown');
 const ID = '[a-f\\d]{24}';
 const ALLOWED = [
   ['GET', /^\/leads\/?$/],
+  ['POST', /^\/leads\/?$/], // add a lead by hand; it is theirs (admin.controller createLead)
   ['GET', /^\/leads\/sales-summary\/?$/],
   ['GET', /^\/leads\/owners\/?$/],
   ['GET', new RegExp(`^/leads/${ID}/?$`, 'i')],
@@ -36,11 +37,33 @@ const ALLOWED = [
   ['POST', new RegExp(`^/calls/${ID}/called-back/?$`, 'i')],
 ];
 
+// Sales manager (SALES_TEAM, 12 Dec 2026): the BDE routes (scoped to every lead for them) plus the team's numbers.
+const SALES_TEAM_ALLOWED = [
+  ['GET', /^\/calls\/summary\/?$/],
+  ['GET', /^\/sales\/team\/?$/],
+];
+
+// Partner manager (PARTNER_MANAGER, 12 Dec 2026): only their own partners, through the my-partners routes (modules/partnerManager).
+const PARTNER_MANAGER_ALLOWED = [
+  ['GET', /^\/my-partners\/?$/],
+  ['GET', new RegExp(`^/my-partners/${ID}/?$`, 'i')],
+];
+
+/** The admin routes a limited staff member may call, from the limited permissions they hold. Reception holds none here. */
+function allowedFor(user) {
+  const held = user.adminPermissions || [];
+  const list = [];
+  if (held.includes('SALES') || held.includes('SALES_TEAM')) list.push(...ALLOWED);
+  if (held.includes('SALES_TEAM')) list.push(...SALES_TEAM_ALLOWED);
+  if (held.includes('PARTNER_MANAGER')) list.push(...PARTNER_MANAGER_ALLOWED);
+  return list;
+}
+
 function restrictSalesOnly(req, res, next) {
-  // Any limited staff (SALES and/or RECEPTION only) that reaches /admin gets only the BDE lead routes.
+  // Limited staff (only SALES, SALES_TEAM, PARTNER_MANAGER and/or RECEPTION) reach only the /admin routes their permissions need.
   if (!isLimitedStaff(req.user)) return next();
-  if (ALLOWED.some(([method, re]) => method === req.method && re.test(req.path))) return next();
+  if (allowedFor(req.user).some(([method, re]) => method === req.method && re.test(req.path))) return next();
   return next(new ApiError(403, 'Not available for your role'));
 }
 
-module.exports = { restrictSalesOnly, ALLOWED };
+module.exports = { restrictSalesOnly, ALLOWED, SALES_TEAM_ALLOWED, PARTNER_MANAGER_ALLOWED, allowedFor };

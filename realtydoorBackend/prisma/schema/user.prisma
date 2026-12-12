@@ -40,6 +40,9 @@ model User {
   // checked (SUPER_ADMIN bypasses it entirely). See utils/adminPermissions.js.
   staffRole           String?
   adminPermissions    String[]
+  // Role split (12 Dec 2026): a channel partner's dedicated internal manager (a staff User id). Plain scalar, set by staff with
+  // STAFF or USERS on the partner's admin page. Unset = no manager yet.
+  partnerManagerId    String?   @db.ObjectId
   // In-app walkthroughs this person has finished or skipped (ids from the frontend registry, src/lib/tours/). A new feature ships a
   // new tour id, so everyone who has not seen it sees it once. Additive: an old row simply has an empty list. (24 Nov 2026)
   toursSeen           String[]

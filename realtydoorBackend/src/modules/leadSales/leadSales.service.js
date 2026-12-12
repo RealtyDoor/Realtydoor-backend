@@ -35,6 +35,7 @@ const view = (lead) => ({
   id: lead.id, salesStage: lead.salesStage || 'NEW', temperature: lead.temperature || null, ownerStaffId: lead.ownerStaffId || null,
   ownerAssignedAt: lead.ownerAssignedAt || null, nextFollowUpAt: lead.nextFollowUpAt || null, lastContactedAt: lead.lastContactedAt || null,
   qualifiedAt: lead.qualifiedAt || null, notQualifiedReason: lead.notQualifiedReason || null,
+  salesVisitAt: lead.salesVisitAt || null, salesVisitBookedAt: lead.salesVisitBookedAt || null,
 });
 
 async function updateSales(user, leadId, body, ip) {
@@ -46,7 +47,10 @@ async function updateSales(user, leadId, body, ip) {
   }
   const { data, said } = f.planSalesChange(lead, body, access);
   if (data.ownerStaffId) {
-    const staff = await prisma.user.findFirst({ where: { id: data.ownerStaffId, role: 'ADMIN' }, select: { id: true } });
+    const staff = await prisma.user.findFirst({ where: { id: data.ownerStaffId, role: 'ADMIN' }, select: { id: true, adminPermissions: true } });
+    if (staff && access.teamLead && !(staff.adminPermissions || []).includes('SALES')) {
+      throw new ApiError(400, 'A sales manager can hand a lead only to a telecaller.', { code: 'OWNER_NOT_BDE' });
+    }
     if (!staff) throw new ApiError(400, 'Choose a staff member to own this lead.', { code: 'OWNER_INVALID' });
   }
   if (!Object.keys(data).length) return view(lead);

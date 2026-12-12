@@ -8,13 +8,15 @@
 // inside authenticate(), so it covers every router: a limited staff member may reach only the areas its permissions need.
 // Narrower rules inside an area still apply (salesOnly.js inside /admin, requirePermission on each route).
 
-const LIMITED_SCOPES = ['SALES', 'RECEPTION'];
+const LIMITED_SCOPES = ['SALES', 'RECEPTION', 'SALES_TEAM', 'PARTNER_MANAGER'];
 
 // Every signed-in person needs these: who am I, and my own notifications.
 const COMMON = ['/api/auth', '/api/notifications'];
 const BY_SCOPE = {
   SALES: ['/api/admin'],
   RECEPTION: ['/api/reception'],
+  SALES_TEAM: ['/api/admin'],
+  PARTNER_MANAGER: ['/api/admin'],
 };
 
 /** True for staff whose permissions are only limited scopes (SALES and/or RECEPTION). Older admins and SUPER_ADMIN are never limited. */

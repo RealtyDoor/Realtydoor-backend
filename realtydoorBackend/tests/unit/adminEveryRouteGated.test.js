@@ -22,12 +22,15 @@ const RULES = [
   [(v, p) => /^\/builder-invoices/.test(p), ['FINANCE', 'FINANCE_VIEW']],
   [(v, p) => /^\/(kyc|documents)/.test(p), 'KYC'],
   [(v, p) => v === 'get' && /^\/escrow/.test(p), ['FINANCE', 'FINANCE_VIEW']],
-  [(v, p) => /^\/(revenue|payout-accounts|loan|config)/.test(p), 'FINANCE'],
+  [(v, p) => /^\/config/.test(p) && v === 'get', ['FINANCE', 'STAFF']],
+  [(v, p) => /^\/config/.test(p), 'STAFF'],
+  [(v, p) => /^\/(revenue|payout-accounts|loan)/.test(p), 'FINANCE'],
   [(v, p) => /^\/(rate-cards|commission-overrides|project-rates)/.test(p), ['COMMISSION', 'FINANCE_VIEW']],
   [(v, p) => /^\/analytics\/(revenue|escrow-float)/.test(p), ['FINANCE', 'FINANCE_VIEW']],
   [(v, p) => /^\/analytics/.test(p), ['LEADS', 'USERS', 'FINANCE', 'FINANCE_VIEW']],
   [(v, p) => /^\/audit-logs/.test(p), 'STAFF'],
   [(v, p) => /^\/users/.test(p), ['USERS', 'LEADS', 'TICKETS', 'KYC']],
+  [(v, p) => p === '/partners/:id/manager', ['STAFF', 'USERS']], // role split, 12 Dec 2026
   [(v, p) => /^\/partners/.test(p), ['USERS', 'LEADS', 'TICKETS', 'KYC', 'FINANCE_VIEW', 'COMMISSION']],
   [(v, p) => /^\/(b2b|advisor-referrals)/.test(p), 'USERS'],
   [(v, p) => /^\/(tickets|vendors|ratings|reviews|partner-support-tickets)/.test(p), 'TICKETS'],
@@ -35,7 +38,8 @@ const RULES = [
   [(v, p) => /^\/(nri-leads|video-tours|reception-visits)/.test(p), 'LEADS'],
   [(v, p) => /^\/disputes/.test(p) && v === 'get', ['TICKETS', 'FINANCE', 'FINANCE_VIEW']],
   [(v, p) => /^\/disputes/.test(p), ['TICKETS', 'FINANCE']], // audit Nov 2026 (F19): changing a dispute needs a write role
-  [(v, p) => /^\/wati/.test(p), ['LEADS', 'CONTENT']],
+  [(v, p) => /^\/wati/.test(p) && v === 'get', 'LEADS'],
+  [(v, p) => /^\/wati/.test(p), 'STAFF'],
   [(v, p) => /^\/(content|services|team)/.test(p), 'CONTENT'],
 ];
 const expectedFor = (verb, p) => { const hit = RULES.find(([m]) => m(verb, p)); return hit && hit[1]; };

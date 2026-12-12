@@ -126,7 +126,11 @@ async function dispatchTicketAutomatically(req, res, next) {
 async function createLead(req, res, next) {
   try {
     const data = createLeadSchema.parse(req.body);
-    const lead = await service.createLead(data, req.user.id, req.ip);
+    // Role split (12 Dec 2026): a BDE may log a lead by hand (an incoming call). It becomes their own lead; they cannot hand it to a partner.
+    const { salesAccess } = require('../../lib/leadSales');
+    const bde = salesAccess(req.user).bde;
+    if (bde) delete data.partnerId;
+    const lead = await service.createLead(data, req.user.id, req.ip, bde ? { ownerStaffId: req.user.id } : {});
     created(res, lead, 'Lead created');
   } catch (err) { next(err); }
 }

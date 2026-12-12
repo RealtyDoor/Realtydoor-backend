@@ -107,6 +107,7 @@ const LOCK_MESSAGE = 'Not available for your role';
 // The only admin routes a sales-only BDE may use: the lead routes that are themselves scoped to the leads they own.
 const ALLOWED = [
   'GET /api/admin/leads',
+  'POST /api/admin/leads', // role split (12 Dec 2026): a BDE adds a lead by hand; it becomes their own (admin.controller createLead)
   'GET /api/admin/leads/sales-summary',
   'GET /api/admin/leads/owners',
   'GET /api/admin/leads/:id',
@@ -181,7 +182,7 @@ describe('the sales-only lock, on every real admin route', () => {
     const find = (m, p) => adminRoutes.find((r) => r.method === m && r.path === p);
     for (const [m, p] of [
       ['get', '/api/admin/users'], ['get', '/api/admin/escrow'], ['get', '/api/admin/revenue'], ['get', '/api/admin/partners'],
-      ['get', '/api/admin/leads/export'], ['get', '/api/admin/leads/:id/commission'], ['post', '/api/admin/leads'],
+      ['get', '/api/admin/leads/export'], ['get', '/api/admin/leads/:id/commission'],
       ['patch', '/api/admin/leads/:id/assign'], ['patch', '/api/admin/leads/:id/note'], ['get', '/api/admin/leads/monitor'],
     ]) {
       const r = find(m, p);
@@ -195,7 +196,7 @@ describe('the sales-only lock, on every real admin route', () => {
   test.each([
     ['DELETE', `/leads/${OID}/notes`], ['PUT', `/leads/${OID}/sales`], ['GET', `/leads/${OID}/sales`], ['PATCH', `/leads/${OID}/notes`],
     ['GET', `/leads/${OID}/notes/extra`], ['GET', '/leads/not-an-id'], ['GET', '/leads/../users'], ['GET', `/leads/${OID}/commission`],
-    ['POST', '/leads'], ['GET', '/leads/export'], ['GET', '/users'], ['GET', '/'], ['GET', `/leads/${OID}0`], ['GET', `/leads/${OID.slice(1)}`],
+    ['GET', '/leads/export'], ['GET', '/users'], ['GET', '/'], ['GET', `/leads/${OID}0`], ['GET', `/leads/${OID.slice(1)}`],
   ])('the lock refuses %s %s', (method, path) => {
     let err; restrictSalesOnly({ user: BDE, method, path }, {}, (e) => { err = e; });
     expect(err).toMatchObject({ statusCode: 403, message: LOCK_MESSAGE });

@@ -9,6 +9,7 @@ const updateSalesSchema = z.object({
   ownerStaffId: objectId.nullable().optional(),
   nextFollowUpAt: z.string().datetime({ offset: true }).nullable().optional(),
   notQualifiedReason: z.string().trim().max(500).optional(),
+  salesVisitAt: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
 const addNoteSchema = z.object({

@@ -65,8 +65,25 @@ router.use(restrictSalesOnly); // a sales-only BDE reaches only the lead routes 
 // Lead management
 router.get('/leads', requirePermission(['LEADS', 'SALES']), ctrl.getLeads);
 // Reception desk entries: every recorded site visit (23 Nov 2026, modules/reception).
+// Role split (12 Dec 2026): sales manager team view, and the partner manager's own partners.
+router.get('/sales/team', requirePermission(['LEADS', 'SALES_TEAM']), async (req, res, next) => {
+  try { success(res, await require('../leadSales/salesTeam').teamView(req.user, req.query.days)); } catch (err) { next(err); }
+});
+router.get('/my-partners', requirePermission('PARTNER_MANAGER'), async (req, res, next) => {
+  try { success(res, await require('../partnerManager/partnerManager.service').myPartners(req.user)); } catch (err) { next(err); }
+});
+router.get('/my-partners/:id', validateObjectId('id'), requirePermission('PARTNER_MANAGER'), async (req, res, next) => {
+  try { success(res, await require('../partnerManager/partnerManager.service').partnerView(req.user, req.params.id)); } catch (err) { next(err); }
+});
+router.patch('/partners/:id/manager', validateObjectId('id'), requirePermission(['STAFF', 'USERS']), async (req, res, next) => {
+  try {
+    const managerId = req.body?.managerId ?? null;
+    if (managerId !== null && !/^[a-f\d]{24}$/i.test(String(managerId))) throw new ApiError(400, 'Not a valid staff id');
+    success(res, await require('../partnerManager/partnerManager.service').setManager(req.user, req.params.id, managerId, req.ip), 'Saved');
+  } catch (err) { next(err); }
+});
 router.get('/reception-visits', requirePermission('LEADS'), require('../reception/reception.controller').adminList);
-router.post('/leads',       requirePermission('LEADS'), ctrl.createLead);          // 6.4a — admin logs an off-platform lead
+router.post('/leads',       requirePermission(['LEADS', 'SALES']), ctrl.createLead);          // a BDE adds a lead by hand too (owned by them, no partner)          // 6.4a — admin logs an off-platform lead
 // Auto-assign: static path, registered above /leads/:id so it is never
 // swallowed as a lead id.
 router.post('/leads/auto-assign', requirePermission('LEADS'), ctrl.autoAssignUnassignedLeads);
@@ -106,7 +123,7 @@ router.get('/calls/missed', requirePermission(['LEADS', 'SALES']), async (req, r
 router.post('/calls/:id/called-back', validateObjectId('id'), requirePermission(['LEADS', 'SALES']), async (req, res, next) => {
   try { success(res, await telephony.markCalledBack(req.user, req.params.id, req.ip)); } catch (err) { next(err); }
 });
-router.get('/calls/summary', requirePermission('LEADS'), async (req, res, next) => {
+router.get('/calls/summary', requirePermission(['LEADS', 'SALES_TEAM']), async (req, res, next) => {
   try { success(res, await telephony.callSummary(req.user, req.query.range)); } catch (err) { next(err); }
 });
 // AI qualification calls with Ringg ("Preeti", modules/aiCalls): project briefs, what Preeti would say, start an AI call, see AI calls.
@@ -526,17 +543,17 @@ router.get('/whatsapp/conversations/:phone',       requirePermission('LEADS'), w
 router.post('/whatsapp/import',                    requirePermission('LEADS'), whatsappInboxCtrl.importFromWati);
 router.post('/whatsapp/conversations/:phone/lead', requirePermission('LEADS'), whatsappInboxCtrl.makeLead);
 router.get('/whatsapp/messages/:id',               validateObjectId('id'), requirePermission('LEADS'), whatsappInboxCtrl.message);
-router.get('/wati/stats', requirePermission(['LEADS', 'CONTENT']), watiCtrl.getStats);
-router.get('/wati/messages', requirePermission(['LEADS', 'CONTENT']), watiCtrl.listMessages);
-router.get('/wati/messages/:id',           validateObjectId('id'), requirePermission(['LEADS', 'CONTENT']), whatsappInboxCtrl.logDetail);
-router.get('/wati/templates', requirePermission(['LEADS', 'CONTENT']), watiCtrl.listTemplates);
-router.post('/wati/templates',             templatesManagedInWati, requirePermission('CONTENT'), watiCtrl.createTemplate);
-router.get('/wati/templates/:id', requirePermission(['LEADS', 'CONTENT']), watiCtrl.getTemplate);
-router.patch('/wati/templates/:id',        templatesManagedInWati, requirePermission('CONTENT'), watiCtrl.updateTemplate);
-router.delete('/wati/templates/:id',       templatesManagedInWati, requirePermission('CONTENT'), watiCtrl.deleteTemplate);
-router.post('/wati/templates/:id/submit',  templatesManagedInWati, requirePermission('CONTENT'), watiCtrl.submitTemplate);
-router.patch('/wati/templates/:id/status', templatesManagedInWati, requirePermission('CONTENT'), watiCtrl.syncStatus);
-router.post('/wati/templates/:id/test-send', templatesManagedInWati, requirePermission('CONTENT'), watiCtrl.testSend);
+router.get('/wati/stats', requirePermission('LEADS'), watiCtrl.getStats);
+router.get('/wati/messages', requirePermission('LEADS'), watiCtrl.listMessages);
+router.get('/wati/messages/:id',           validateObjectId('id'), requirePermission('LEADS'), whatsappInboxCtrl.logDetail);
+router.get('/wati/templates', requirePermission('LEADS'), watiCtrl.listTemplates);
+router.post('/wati/templates',             templatesManagedInWati, requirePermission('STAFF'), watiCtrl.createTemplate);
+router.get('/wati/templates/:id', requirePermission('LEADS'), watiCtrl.getTemplate);
+router.patch('/wati/templates/:id',        templatesManagedInWati, requirePermission('STAFF'), watiCtrl.updateTemplate);
+router.delete('/wati/templates/:id',       templatesManagedInWati, requirePermission('STAFF'), watiCtrl.deleteTemplate);
+router.post('/wati/templates/:id/submit',  templatesManagedInWati, requirePermission('STAFF'), watiCtrl.submitTemplate);
+router.patch('/wati/templates/:id/status', templatesManagedInWati, requirePermission('STAFF'), watiCtrl.syncStatus);
+router.post('/wati/templates/:id/test-send', templatesManagedInWati, requirePermission('STAFF'), watiCtrl.testSend);
 
 // B2B network oversight (B5.10) — admin watches these connections to catch
 // offline bypass, so unlike the partner views this one does include contacts.
@@ -582,8 +599,8 @@ router.get('/advisor-referrals', requirePermission('USERS'), referralCtrl.listAd
 router.patch('/advisor-referrals/:id/revoke', requirePermission('USERS'), referralCtrl.revokeAdmin);
 
 // Platform config
-router.get('/config', requirePermission('FINANCE'), ctrl.listConfig);
-router.put('/config/:key',    requirePermission('FINANCE'), auditAction('PLATFORM_CONFIG_SET', 'PlatformConfig', { idParam: 'key' }), ctrl.upsertConfig);
-router.delete('/config/:key', requirePermission('FINANCE'), auditAction('PLATFORM_CONFIG_DELETED', 'PlatformConfig', { idParam: 'key' }), ctrl.deleteConfig);
+router.get('/config', requirePermission(['FINANCE', 'STAFF']), ctrl.listConfig);
+router.put('/config/:key',    requirePermission('STAFF'), auditAction('PLATFORM_CONFIG_SET', 'PlatformConfig', { idParam: 'key' }), ctrl.upsertConfig);
+router.delete('/config/:key', requirePermission('STAFF'), auditAction('PLATFORM_CONFIG_DELETED', 'PlatformConfig', { idParam: 'key' }), ctrl.deleteConfig);
 
 module.exports = router;

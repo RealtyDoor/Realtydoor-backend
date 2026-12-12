@@ -21,6 +21,10 @@ router.use(authenticate, requirePartner, perUserLimiter);
 
 // KYC submission (no KYC required to submit it)
 router.post('/kyc/consent', ctrl.recordKycConsent);
+// Role split (12 Dec 2026): the partner's dedicated Realtydoor manager (name and number), for the call / WhatsApp card.
+router.get('/my-manager', async (req, res, next) => {
+  try { require('../../utils/ApiResponse').success(res, await require('../partnerManager/partnerManager.service').myManager(req.user)); } catch (err) { next(err); }
+});
 // B12.3 — accept a versioned commission/terms agreement.
 router.post('/terms/accept', ctrl.acceptTerms);
 // R34 / R35 — lead-data-handling and post-OTP restricted-use consent.

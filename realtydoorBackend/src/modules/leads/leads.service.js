@@ -85,7 +85,7 @@ const BUYER_HIDDEN_LEAD_FIELDS = [
 // form (they repeat the buyer's phone and email as typed, so they would hand a partner the number before any visit), and the stamps
 // the background jobs keep. Neither a partner nor a buyer sees these.
 const STAFF_ONLY_LEAD_FIELDS = [
-  'adminNotes', 'addedByAdminId', 'salesStage', 'temperature', 'ownerStaffId', 'ownerAssignedAt', 'nextFollowUpAt', 'lastContactedAt',
+  'adminNotes', 'addedByAdminId', 'salesStage', 'temperature', 'ownerStaffId', 'ownerAssignedAt', 'nextFollowUpAt', 'salesVisitAt', 'salesVisitBookedAt', 'lastContactedAt',
   'qualifiedAt', 'notQualifiedReason', 'contactAttempts', 'responseReminderAt',
   'poolBatch', 'poolGroup', 'poolGroupReason', 'poolReleasedAt', 'originalLeadAt', // qualification pool: staff only
   'campaign', 'sourceDetail', 'utmSource', 'utmMedium', 'utmCampaign', 'utmContent', 'utmTerm', 'adClickId', 'intakeIntegrationId', 'intakeAnswers',
