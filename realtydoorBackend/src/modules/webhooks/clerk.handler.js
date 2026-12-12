@@ -3,6 +3,7 @@ const prisma = require('../../lib/prisma');
 const logger = require('../../lib/logger');
 const { setUserRole } = require('../../lib/clerkAdmin');
 const { isPhoneUniqueViolation } = require('../../lib/phoneUtils');
+const { anonymizeUser, hasMoneyInFlight } = require('../../lib/accountDeletion');
 
 async function clerkWebhook(req, res) {
   const secret = process.env.CLERK_WEBHOOK_SECRET;
@@ -128,8 +129,16 @@ async function clerkWebhook(req, res) {
       // flagged, so every existing foreign key stays valid.
       const user = await prisma.user.findUnique({ where: { clerkId: data.id } });
       if (user && !user.deletedAt) {
-        await prisma.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
-        logger.info('[ClerkWebhook] user.deleted synced (soft-deleted)', { clerkId: data.id });
+        // 12 Dec 2026 (owner): deleting a person in Clerk also clears their personal details (the same anonymize-in-place as the app's
+        // own account deletion), so the email is free to sign up again and no name or phone stays behind. With money in flight
+        // (escrow or loan) only the flag is set, as before, and admins finish it by hand: wiping bank fields mid-deal would be worse.
+        if (await hasMoneyInFlight(user.id)) {
+          await prisma.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
+          logger.warn('[ClerkWebhook] user.deleted with money in flight: soft-deleted only, details kept for admins', { clerkId: data.id, userId: user.id });
+        } else {
+          await anonymizeUser(user.id);
+          logger.info('[ClerkWebhook] user.deleted synced (anonymized)', { clerkId: data.id, userId: user.id });
+        }
       }
     }
   } catch (err) {

@@ -4,6 +4,7 @@ jest.mock('../../src/lib/prisma', () => ({
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   lead: { findFirst: jest.fn(), update: jest.fn() },
 }));
+jest.mock('../../src/lib/accountDeletion', () => ({ anonymizeUser: jest.fn().mockResolvedValue({}), hasMoneyInFlight: jest.fn().mockResolvedValue(false) }));
 jest.mock('../../src/lib/clerkAdmin', () => ({ setUserRole: jest.fn().mockResolvedValue() }));
 jest.mock('../../src/modules/wati/wati.service', () => ({ recordDeliveryEvent: jest.fn().mockResolvedValue() }));
 // The chat thread and enquiry intake are covered in whatsappInbox.test.js; here only the feedback replies are under test.
@@ -104,16 +105,27 @@ describe('Clerk webhook: what events change', () => {
     prisma.user.update.mockRejectedValueOnce(new Error('db down'));
     expect((await clerk(signed({ type: 'user.updated', data: { id: 'c1', email_addresses: [{ email_address: 'n@x.in' }] } }))).statusCode).toBe(500);
   });
-  test('user.deleted soft-deletes once; a repeat or an unknown user changes nothing', async () => {
+  test('user.deleted clears the person once (anonymize); a repeat or an unknown user changes nothing', async () => {
+    const del = require('../../src/lib/accountDeletion');
     prisma.user.findUnique.mockResolvedValue({ id: 'u1', deletedAt: null });
     await clerk(signed({ type: 'user.deleted', data: { id: 'c1' } }));
-    expect(prisma.user.update).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { deletedAt: expect.any(Date) } });
-    prisma.user.update.mockClear();
+    expect(del.anonymizeUser).toHaveBeenCalledWith('u1');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    del.anonymizeUser.mockClear();
     prisma.user.findUnique.mockResolvedValue({ id: 'u1', deletedAt: new Date() });
     await clerk(signed({ type: 'user.deleted', data: { id: 'c1' } }));
     prisma.user.findUnique.mockResolvedValue(null);
     await clerk(signed({ type: 'user.deleted', data: { id: 'c1' } }));
+    expect(del.anonymizeUser).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+  test('user.deleted with money in flight only flags the row and keeps the details for admins', async () => {
+    const del = require('../../src/lib/accountDeletion');
+    del.hasMoneyInFlight.mockResolvedValueOnce(true);
+    prisma.user.findUnique.mockResolvedValue({ id: 'u2', deletedAt: null });
+    await clerk(signed({ type: 'user.deleted', data: { id: 'c2' } }));
+    expect(prisma.user.update).toHaveBeenCalledWith({ where: { id: 'u2' }, data: { deletedAt: expect.any(Date) } });
+    expect(del.anonymizeUser).not.toHaveBeenCalled();
   });
   test('an event type we do not handle is acknowledged', async () => {
     expect((await clerk(signed({ type: 'session.created', data: { id: 's1' } }))).body).toEqual({ status: 'ok' });
