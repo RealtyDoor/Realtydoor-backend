@@ -40,7 +40,7 @@ async function teamView(user, daysParam, now = new Date()) {
   const days = Math.min(Math.max(parseInt(daysParam, 10) || 7, 1), 31);
   const { start } = f.istDayRange(now);
   const since = new Date(start.getTime() - (days - 1) * DAY);
-  const bdes = await prisma.user.findMany({ where: { role: 'ADMIN', adminPermissions: { has: 'SALES' }, deletedAt: { isSet: false } }, select: { id: true, name: true, email: true }, take: 500 });
+  const bdes = await prisma.user.findMany({ where: { role: 'ADMIN', adminPermissions: { has: 'SALES' }, NOT: { adminPermissions: { has: 'SALES_TEAM' } }, OR: [{ deletedAt: { isSet: false } }, { deletedAt: null }] }, select: { id: true, name: true, email: true }, take: 500 });
   const ids = bdes.map((b) => b.id);
   const [calls, visits] = ids.length ? await Promise.all([
     prisma.callLog.findMany({ where: { agentUserId: { in: ids }, startedAt: { gte: since } }, select: { agentUserId: true, direction: true, dialStatus: true, startedAt: true }, take: 50000 }),

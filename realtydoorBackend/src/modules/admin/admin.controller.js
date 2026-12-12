@@ -128,7 +128,8 @@ async function createLead(req, res, next) {
     const data = createLeadSchema.parse(req.body);
     // Role split (12 Dec 2026): a BDE may log a lead by hand (an incoming call). It becomes their own lead; they cannot hand it to a partner.
     const { salesAccess } = require('../../lib/leadSales');
-    const bde = salesAccess(req.user).bde;
+    const access = salesAccess(req.user);
+    const bde = access.bde || access.teamLead; // a sales manager's own lead is theirs too; they can hand it to a telecaller
     if (bde) delete data.partnerId;
     const lead = await service.createLead(data, req.user.id, req.ip, bde ? { ownerStaffId: req.user.id } : {});
     created(res, lead, 'Lead created');

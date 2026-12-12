@@ -10,7 +10,7 @@ const STAFF_SELECT = { id: true, name: true, email: true, role: true, phone: tru
 /** The partners this manager looks after, with counts. Owners and super admins see every partner that has a manager. */
 async function myPartners(user) {
   const full = user.staffRole == null || user.staffRole === 'SUPER_ADMIN';
-  const where = { role: 'PARTNER', deletedAt: { isSet: false }, ...(full ? { partnerManagerId: { not: null } } : { partnerManagerId: user.id }) };
+  const where = { role: 'PARTNER', OR: [{ deletedAt: { isSet: false } }, { deletedAt: null }], ...(full ? { partnerManagerId: { not: null } } : { partnerManagerId: user.id }) };
   const partners = await prisma.user.findMany({ where, select: PARTNER_SELECT, orderBy: { name: 'asc' }, take: 500 });
   const ids = partners.map((p) => p.id);
   const [listings, leads] = ids.length ? await Promise.all([
