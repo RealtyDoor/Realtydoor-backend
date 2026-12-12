@@ -34,7 +34,7 @@ describe('partner manager lock', () => {
   test('is limited staff, reaches /api/admin and auth only', () => {
     expect(isLimitedStaff(pm)).toBe(true);
     expect(limitedStaffMayReach(pm, '/api/admin/my-partners')).toBe(true);
-    expect(limitedStaffMayReach(pm, '/api/partners/my-manager')).toBe(false);
+    expect(limitedStaffMayReach(pm, '/api/partner/my-manager')).toBe(false);
     expect(limitedStaffMayReach(pm, '/api/leads/partner/x')).toBe(false);
   });
   test.each([['GET', '/my-partners', 'next'], ['GET', `/my-partners/${OID}`, 'next'], ['GET', '/leads', 403], ['GET', '/users', 403], ['GET', '/kyc', 403], ['PATCH', `/partners/${OID}/manager`, 403]])(
