@@ -18,7 +18,8 @@ const { confirmPayment } = require('../../src/modules/escrow/escrow.service');
 
 const base = { id: 'e1', buyerId: 'b1', leadId: 'l1', razorpayOrderId: 'order_1', amount: 50000, chargedPaise: 5120900, processingFeePaise: 120900 };
 const held = { ...base, status: 'HELD', razorpayPaymentId: 'pay_1', heldAt: new Date('2026-11-20T06:30:00Z'), lead: { refCode: 'RD-L-000107', buyerName: 'Anita Rao', property: { title: 'Plot A' }, propertyInterest: null } };
-const flush = () => new Promise((r) => setTimeout(r, 30));
+// Waits for the email (the PDF is made in the background and can take a while on a slow CI machine), up to 5 s.
+const flush = async () => { for (let i = 0; i < 250 && !email.sendEscrowHeld.mock.calls.length; i++) await new Promise((r) => setTimeout(r, 20)); };
 
 beforeEach(() => {
   jest.clearAllMocks();
