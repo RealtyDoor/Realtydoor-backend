@@ -2,7 +2,7 @@ const { success, created } = require('../../utils/ApiResponse');
 const { parsePagination, paginate } = require('../../utils/pagination');
 const ApiError = require('../../utils/ApiError');
 const service = require('./locality.service');
-const { upsertLocalitySchema } = require('./locality.validator');
+const { upsertLocalitySchema, suggestLocalitySchema, localityOptionsQuerySchema, correctSuggestionSchema } = require('./locality.validator');
 
 async function getLocality(req, res, next) {
   try {
@@ -10,6 +10,32 @@ async function getLocality(req, res, next) {
     if (!city || !locality) throw new ApiError(400, 'city and locality query params are required');
     const insight = await service.getLocality(city, locality);
     success(res, insight);
+  } catch (err) { next(err); }
+}
+
+async function listOptions(req, res, next) {
+  try {
+    const { city } = localityOptionsQuerySchema.parse({ city: req.query.city });
+    success(res, await service.listLocalityOptions(city));
+  } catch (err) { next(err); }
+}
+
+async function suggest(req, res, next) {
+  try {
+    const data = suggestLocalitySchema.parse(req.body);
+    const out = await service.suggestLocality(data, req.user);
+    return out.created ? created(res, out) : success(res, out);
+  } catch (err) { next(err); }
+}
+
+async function listSuggestions(req, res, next) {
+  try { success(res, await service.listPendingSuggestions()); } catch (err) { next(err); }
+}
+
+async function correctSuggestion(req, res, next) {
+  try {
+    const { locality } = correctSuggestionSchema.parse(req.body);
+    success(res, await service.correctSuggestion(req.params.id, locality, req.user.id), 'Locality corrected');
   } catch (err) { next(err); }
 }
 
@@ -72,7 +98,16 @@ async function getCitiesSummary(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function getLocalitiesList(req, res, next) {
+  try {
+    const { city } = req.query;
+    const data = await service.getLocalitiesList(city);
+    success(res, data);
+  } catch (err) { next(err); }
+}
+
 module.exports = {
+  correctSuggestion,
   getLocality, getLocalityPage, listLocalities, getLocalityById, upsertLocality, deleteLocality,
-  getCitiesSummary, downloadReport,
+  getCitiesSummary, downloadReport, getLocalitiesList, listOptions, suggest, listSuggestions,
 };

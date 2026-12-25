@@ -25,6 +25,14 @@ enum PartnerSubType {
   OWNER
 }
 
+// Is the listing still on the market? Not set (null) means available. SOLD is for a sale listing, RENTED for a rent or lease listing.
+enum PropertyAvailability {
+  AVAILABLE
+  ON_HOLD
+  SOLD
+  RENTED
+}
+
 enum PropertyType {
   FLAT
   INDEPENDENT_HOUSE
@@ -32,6 +40,12 @@ enum PropertyType {
   PLOT
   COMMERCIAL_OFFICE
   RETAIL_SHOP
+  // Added 4 Nov 2026: the owner's full list of property kinds.
+  INDUSTRIAL
+  WAREHOUSE
+  AGRICULTURAL
+  // A project launch listing (township, layout or apartment community): carries the project-level figures below.
+  NEW_PROJECT
 }
 
 enum ListingType {
@@ -43,6 +57,11 @@ enum ListingType {
 enum PublishStatus {
   PENDING_APPROVAL
   APPROVED
+  // 4.15 — admin asked for specific fixes. Distinct from REJECTED: the
+  // listing is still a live submission the partner is expected to correct and
+  // resend, not a refusal. Hidden from every public surface, like
+  // PENDING_APPROVAL.
+  CHANGES_REQUESTED
   REJECTED
   ARCHIVED
 }
@@ -56,6 +75,10 @@ enum PropertyStatus {
 }
 
 enum LeadStatus {
+  // Partner self-sourced the buyer and admin hasn't vetted it yet. Sits
+  // before UNASSIGNED: admin confirms (→ UNASSIGNED/ASSIGNED), reassigns, or
+  // drops it. Nothing in the OTP/visit/close flow accepts this status.
+  AWAITING_ADMIN
   UNASSIGNED
   ASSIGNED
   SITE_VISIT_SCHEDULED
@@ -64,11 +87,36 @@ enum LeadStatus {
   DROPPED
 }
 
+// Where the lead came from. WEBSITE is the default because that's the only
+// path that existed before admin/partner manual entry — every pre-existing
+// row is a buyer who submitted through a property page.
+enum LeadSource {
+  WEBSITE
+  PHONE
+  WALK_IN
+  REFERRAL
+  EMAIL
+  PARTNER
+  OTHER
+  // Ad and messaging sources (4 Nov 2026): leads arrive through lead integrations (modules/leadIntake).
+  INSTAGRAM
+  FACEBOOK
+  GOOGLE_ADS
+  YOUTUBE
+  WHATSAPP
+  HOARDING // calls that come straight from hoardings (traditional, non-digital marketing); first used by the old CRM's "IMS" source
+}
+
 enum KycStatus {
   NOT_SUBMITTED
   PENDING_REVIEW
   VERIFIED
   REJECTED
+  // R9 — admin asked for specific additional/corrected documents instead of
+  // rejecting outright. Distinct from REJECTED in the same way the listing
+  // CHANGES_REQUESTED status is distinct from REJECTED: this is a submission
+  // still in progress, not a refusal.
+  DOCUMENTS_REQUESTED
 }
 
 enum TicketStatus {
@@ -91,6 +139,31 @@ enum EscrowStatus {
   // review; release()/refund() both reject anything that isn't HELD, so this
   // status deliberately blocks the normal retry path until someone looks.
   HELD_PAYOUT_FAILED
+  // BE-6 — a refund.created webhook's amount didn't cover the whole escrow
+  // amount (a partial dashboard refund). Distinct from REFUNDED so a partial
+  // refund is never mistaken for a full one — see webhooks.controller.js's
+  // refund.created handler.
+  PARTIALLY_REFUNDED
+  // R10 — admin froze this escrow for a dispute. Restricted to escrows that
+  // were HELD at the time of freezing: release() and refund() already reject
+  // anything that isn't HELD, so setting this status blocks both for free,
+  // the same way HELD_PAYOUT_FAILED above blocks the retry path. Unfreezing
+  // always restores HELD, since that is the only status this is entered from.
+  FROZEN
+}
+
+// The partner's own post-visit report (design artboard 50's status picker).
+// Deliberately separate from BuyerFeedbackStatus below, which is what the
+// BUYER told the WhatsApp bot — admin compares the two to catch a partner
+// misreporting an outcome, so one must never overwrite the other.
+// CLOSED/DROPPED are absent on purpose: those still go through
+// PATCH /leads/partner/:id/close (Rule 6 — needs a HELD escrow) and
+// /request-drop (needs admin approval). A free-text status write must not
+// become a way around either gate.
+enum VisitOutcome {
+  STILL_DECIDING
+  WANTS_ANOTHER_VISIT
+  NEGOTIATING
 }
 
 enum BuyerFeedbackStatus {
@@ -112,6 +185,27 @@ enum B2BConnectionStatus {
   INTERESTED
   CONNECTED
   CLOSED
+}
+
+// 11.2 — contact inbox workflow. SPAM is terminal and hides the row from the
+// default inbox without deleting it, so a mis-flag is recoverable.
+enum ContactStatus {
+  NEW
+  REPLIED
+  RESOLVED
+  SPAM
+}
+
+// 11.5 — where a contact message came from.
+enum ContactSource {
+  CONTACT_FORM
+  PARTNER_SUPPORT
+  USER_SUPPORT
+  PRESS
+  OUTBOUND
+  // R27 — a property owner (or someone claiming to be one) reporting that a
+  // listing was not authorized by them.
+  LISTING_REPORT
 }
 
 enum VideoTourStatus {
@@ -150,6 +244,10 @@ enum DisputeStatus {
 enum SupportTicketStatus {
   OPEN
   IN_PROGRESS
+  // Admin partner-ticket admin endpoints — set automatically when adminReply
+  // is written and no other status was explicitly given. Only PartnerSupportTicket
+  // uses this enum, so adding a value here can't affect anything else.
+  ANSWERED
   RESOLVED
   CLOSED
 }

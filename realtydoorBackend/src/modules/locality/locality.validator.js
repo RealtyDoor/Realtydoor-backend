@@ -1,4 +1,18 @@
 const { z } = require('zod');
+const { isPrivateFileLink, PRIVATE_LINK_MESSAGE } = require('../../lib/signedUrls');
+
+// Security audit run-2 (28 Nov 2026), realtydoorBackend:signedurls:resign-any-bucket-key-echoed-in-response. Locality pages are
+// public and every answer signs private file links, so a private link typed into any text of the report (an FAQ answer, a
+// landmark note, a source) came back to anyone as a fresh signed link. The report has no file fields, so every string is checked.
+function findPrivateLink(value, path, depth) {
+  if (typeof value === 'string') return isPrivateFileLink(value) ? path : null;
+  if (depth > 8 || !value || typeof value !== 'object') return null;
+  for (const [k, v] of Object.entries(value)) {
+    const p = findPrivateLink(v, [...path, Array.isArray(value) ? Number(k) : k], depth + 1);
+    if (p) return p;
+  }
+  return null;
+}
 
 const priceTrendsSchema = z.object({
   historical: z.array(z.object({ period: z.string(), price: z.number() })),
@@ -73,6 +87,26 @@ const buyVsRentSchema = z.object({
 
 const faqsSchema = z.array(z.object({ question: z.string(), answer: z.string() }));
 
+// locality-page-backend-spec.md #4 — the page only draws the stage track /
+// level meters for these exact words; anything else still shows as a plain
+// label, so lock the saved value to what the page actually recognizes.
+const MARKET_STAGES = ['Emerging', 'Growth', 'Mature Growth', 'Mature'];
+const DEMAND_LEVELS = ['Low', 'Moderate', 'High', 'Very High'];
+const INFRA_STRENGTHS = ['Weak', 'Moderate', 'Strong', 'Very Strong'];
+
+// [NEW] fields from locality-page-backend-spec.md #3
+const livabilitySchema = z.record(z.string(), z.number().min(0).max(10));
+
+const localTruthSchema = z.array(z.object({
+  note: z.string().min(1),
+  source: z.string().optional(),
+}));
+
+const mapCenterSchema = z.object({
+  lat: z.number(),
+  lng: z.number(),
+});
+
 const upsertLocalitySchema = z.object({
   city:     z.string().min(2).max(100),
   locality: z.string().min(2).max(100),
@@ -91,9 +125,9 @@ const upsertLocalitySchema = z.object({
   // Locality market-intelligence page (admin-curated)
   subtitle:                z.string().max(200).optional(),
   localityScore:           z.number().min(0).max(10).optional(),
-  marketStage:             z.string().max(100).optional(),
-  rentalDemand:            z.string().max(100).optional(),
-  infrastructureStrength:  z.string().max(100).optional(),
+  marketStage:             z.enum(MARKET_STAGES).optional(),
+  rentalDemand:            z.enum(DEMAND_LEVELS).optional(),
+  infrastructureStrength:  z.enum(INFRA_STRENGTHS).optional(),
   bestFor:                 z.array(z.string()).optional(),
   medianPricePaise:        z.number().int().positive().optional(),
   medianPricePropertyType: z.string().max(50).optional(),
@@ -108,6 +142,33 @@ const upsertLocalitySchema = z.object({
   investmentScore:         investmentScoreSchema.optional(),
   buyVsRent:               buyVsRentSchema.optional(),
   faqs:                    faqsSchema.optional(),
+
+  // [NEW] — locality-page-backend-spec.md #3
+  headline:                z.string().max(120).optional(),
+  about:                   z.string().max(1200).optional(),
+  livability:              livabilitySchema.optional(),
+  localTruth:              localTruthSchema.optional(),
+  mapCenter:               mapCenterSchema.optional(),
+  lastReviewedBy:          z.string().max(100).optional(),
+}).superRefine((data, ctx) => {
+  const path = findPrivateLink(data, [], 0);
+  if (path) ctx.addIssue({ code: 'custom', path, message: PRIVATE_LINK_MESSAGE });
 });
 
-module.exports = { upsertLocalitySchema };
+// Place names are letters (any script), digits, spaces and a few marks. No angle brackets, quotes or slashes-as-markup: the name
+// is shown to admins in the CMS and in notifications, so keep it plain text.
+const PLACE_NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,'&()/-]*$/u;
+const placeName = (label) => z.string().trim().min(2, `Enter a valid ${label}`).max(80, `${label} is too long`)
+  .regex(PLACE_NAME, `${label} can only have letters, numbers, spaces and . , ' & ( ) / -`);
+
+const suggestLocalitySchema = z.object({
+  city: placeName('city'),
+  locality: placeName('locality'),
+});
+
+const localityOptionsQuerySchema = z.object({ city: placeName('city') });
+
+const correctSuggestionSchema = z.object({ locality: placeName('locality') });
+
+module.exports = {
+  correctSuggestionSchema, suggestLocalitySchema, localityOptionsQuerySchema, upsertLocalitySchema, MARKET_STAGES, DEMAND_LEVELS, INFRA_STRENGTHS };

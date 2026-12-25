@@ -7,7 +7,13 @@ model User {
   clerkId             String    @unique
   refCode             String?   @unique // RD-U-000123 — assigned by lib/refCode.js at creation; backfilled for pre-existing rows via scripts/backfillRefCodes.js, so every row now has one (every future row gets one at creation too)
   name                String
-  email               String    @unique
+  // Not @unique here — soft-deleted rows (deletedAt set) must not permanently
+  // reserve an email forever, or the same person could never sign up again
+  // after being "deleted". Enforced instead by a partial unique index
+  // (scripts/createEmailUniqueIndex.js) scoped to deletedAt: null, same
+  // pattern as `phone` below. findUnique({where:{email}}) no longer works
+  // against this field — use findFirst.
+  email               String
   phone               String?
   phoneVerifiedAt     DateTime?
   phoneVerified       Boolean   @default(false)
@@ -21,6 +27,25 @@ model User {
   phoneOtpAttempts    Int       @default(0)
   phoneOtpLockedUntil DateTime?
   role                Role      @default(USER)
+  // 16.x — staff directory / permission matrix, meaningful only when role
+  // is ADMIN. The actual gate middleware/requirePermission.js checks is
+  // staffRole, not adminPermissions directly: a scalar nullable field can
+  // reliably distinguish "never configured" (missing) from "deliberately
+  // set" the way other nullable fields do throughout this schema, but a
+  // List field on MongoDB reads back as [] when absent, not null/undefined
+  // — so an empty adminPermissions can't tell "no staffRole ever assigned"
+  // apart from "assigned a role with zero permissions". staffRole == null
+  // means every admin that existed before this feature shipped keeps full
+  // access; once a staffRole is set, adminPermissions is what's actually
+  // checked (SUPER_ADMIN bypasses it entirely). See utils/adminPermissions.js.
+  staffRole           String?
+  adminPermissions    String[]
+  // Role split (12 Dec 2026): a channel partner's dedicated internal manager (a staff User id). Plain scalar, set by staff with
+  // STAFF or USERS on the partner's admin page. Unset = no manager yet.
+  partnerManagerId    String?   @db.ObjectId
+  // In-app walkthroughs this person has finished or skipped (ids from the frontend registry, src/lib/tours/). A new feature ships a
+  // new tour id, so everyone who has not seen it sees it once. Additive: an old row simply has an empty list. (24 Nov 2026)
+  toursSeen           String[]
   isNRI               Boolean   @default(false)
 
   // Profile & settings (buyer-facing)
@@ -31,6 +56,13 @@ model User {
   notifPush           Boolean @default(true)
   notifEmail          Boolean @default(true)
   notifWhatsapp       Boolean @default(true)
+  // Privacy spec, 2026-10-10 — deprecated. This duplicated
+  // marketingOptIn/marketingOptInAt below (the Settings screen's
+  // "Marketing communication" toggle and the onboarding consent screen
+  // tracked the same decision in two unsynced fields). marketingOptIn is
+  // now the single source of truth for both; this column is kept only so
+  // a pre-migration row's old value isn't silently lost, never read or
+  // written by new code.
   notifMarketing      Boolean @default(false)
   notifVisitReminders Boolean @default(true)
 
@@ -54,22 +86,117 @@ model User {
   premiumValidUntil DateTime?
   premiumOrderId    String?
 
+  // Structured partner identity (admin 3.2/3.3, partner B1.6/B1.8). These
+  // were previously only readable by eyeballing the uploaded KYC documents.
+  reraNumber    String?
+  gstin         String?
+  panNumber     String?
+  coverageAreas String[]
+
+  // 5.x — KYC automation: an automated-registry-check RESULT, advisory
+  // input into the admin's manual kycStatus decision below, never a
+  // replacement for it. See lib/kycVerification.js — every check is a
+  // no-op (status stays NOT_CONFIGURED, nothing else below is touched)
+  // until KYC_VERIFICATION_API_KEY is set; this was never tested against a
+  // real vendor account (no credentials available), unlike everything else
+  // in this codebase — see that file's own comment before enabling it.
+  // Status values: NOT_CONFIGURED | NOT_FOUND | VERIFIED | NAME_MISMATCH | FAILED.
+  panVerificationStatus   String?
+  panVerifiedName         String?
+  panVerifiedAt           DateTime?
+  gstinVerificationStatus String?
+  gstinVerifiedName       String?
+  gstinVerifiedAt         DateTime?
+  reraVerificationStatus  String?
+  reraVerifiedName        String?
+  reraVerifiedAt          DateTime?
+
+  // ADVISOR persona's standard per-deal fee (business decision, 2026-10-04):
+  // Advisor is normally paid a flat amount, not a % of the brokerage. This is
+  // their default, used automatically when they're added as the ADVISOR line
+  // on a lead (LeadCommissionLine.flatAmountPaise) unless admin overrides the
+  // amount for that specific deal. Null means "no standard rate set yet" —
+  // required at the point an advisor line is actually added with no override.
+  advisorStandardFeePaise Int?
+
   // KYC (Partners only)
   kycStatus        KycStatus @default(NOT_SUBMITTED)
   kycDocumentUrls  String[]
   kycRejectionNote String?
   kycVerifiedAt    DateTime?
 
+  // R9 — checklist of specific documents admin asked for, with a due date.
+  // The due date is read-only informational: nothing auto-rejects when it
+  // passes (see admin.service.js::kycRequestEffectiveStatus) — it is
+  // reported as overdue for an admin to act on, the same non-destructive
+  // default used for the listing change-request and owner-confirmation
+  // timeouts elsewhere in this schema.
+  kycRequestedDocuments String[]
+  kycRequestedNote      String?
+  kycRequestedAt        DateTime?
+  kycRequestedDueAt     DateTime?
+  kycRequestedByAdminId String?   @db.ObjectId
+  kycConsentAt     DateTime? // POST /partner/kyc/consent — previously had nowhere to be recorded
+
+  // B12.3 — partner acceptance of the commission/terms agreement. Versioned
+  // because the agreement text changes: a partner who accepted v1 has to
+  // accept again when v2 ships, so the version accepted is the record, not
+  // just a boolean. IP is kept for the same evidentiary reason.
+  partnerTermsVersion    String?
+  partnerTermsAcceptedAt DateTime?
+  partnerTermsAcceptedIp String?
+
   // Suspension (admin-managed)
   isSuspended   Boolean   @default(false)
+  // Staff only (28 Nov 2026): the mobile number MCube rings when this person presses Call. Must be listed under Agents at MCube.
+  // Kept apart from `phone`, which is the sign-in number and must not change for calling.
+  callPhone     String?
   suspendedAt   DateTime?
   suspendReason String?
+
+  // Soft-delete — Property.partner, Notification.user, and
+  // PartnerSupportTicket.partner are all required relations with no
+  // onDelete rule (Mongo/Prisma has none), so a hard prisma.user.delete()
+  // on a user who owns any of those left a dangling foreign key that 500'd
+  // every admin query trying to include it ("Field partner is required ...
+  // got null"). clerk.handler.js's user.deleted handler and
+  // jobs/cleanupIncompleteSignups.js both set this instead of deleting now.
+  // Known limitation: email/clerkId stay @unique and are never freed, so the
+  // same person can't sign up again with the same email after being
+  // "deleted" — not solved here, flagging for whoever picks that up.
+  deletedAt DateTime?
 
   // Onboarding consent (compliance audit trail)
   termsAcceptedAt   DateTime?
   privacyAcceptedAt DateTime?
+  // Backend gaps handoff, 2026-10-10 — which document version was accepted,
+  // so it can be compared against the currently-published version
+  // (config keys terms_version/privacy_version) to compute requiresReconsent
+  // on GET /user/privacy. Same two-field shape as partnerTermsVersion below.
+  termsAcceptedVersion   String?
+  privacyAcceptedVersion String?
   marketingOptIn    Boolean   @default(false)
   marketingOptInAt  DateTime?
+  // Privacy spec, 2026-10-10 — set when either consent is explicitly
+  // withdrawn via POST /user/privacy/withdraw-consent (distinct from
+  // deletedAt below: withdrawing consent stops future processing but does
+  // not request erasure).
+  consentWithdrawnAt DateTime?
+
+  // Privacy spec, 2026-10-10 — account-deletion request with a 30-day
+  // grace period. deletionRequestedAt starts the clock;
+  // deletionScheduledAt (requestedAt + 30d) is what the daily cron
+  // compares against to run the anonymization; deletionCancelledAt is set
+  // AND deletionRequestedAt/deletionScheduledAt are cleared back to null
+  // when the user cancels before the deadline — these three columns are
+  // the ACTIVE request state only. The historical fact that a request
+  // happened (and when) lives permanently in UserPrivacyAuditLog instead.
+  // deletedAt (existing field above) is reused as the final "anonymized"
+  // marker so every existing `deletedAt: null`/`isSet: false` filter
+  // across the codebase automatically excludes anonymized users too.
+  deletionRequestedAt DateTime?
+  deletionScheduledAt DateTime?
+  deletionCancelledAt DateTime?
 
   // Partner — visit availability
   visitDays     String[] // e.g. ['Mon','Tue','Wed','Thu','Fri','Sat']
@@ -94,8 +221,42 @@ model User {
   bankAccountNo          String?
   bankIfsc               String?
   bankHolderName         String?
-  razorpayRouteAccountId String?
+  // backend-gaps-frontend-integration.md #2 (2026-10-05) — razorpayRouteAccountId
+  // removed outright. Route onboarding was evaluated and rejected in favour
+  // of RazorpayX Payouts (direct bank transfer, no linked-account
+  // onboarding) — see escrow.prisma. Nothing read it, and the one legacy
+  // row that had a value was unmigrated seed placeholder data, not a real
+  // account. razorpayContactId/razorpayFundAccountId below are the live ids.
   bankLinkedAt           DateTime?
+
+  // R8 — billing details, for the commission invoice this partner is issued.
+  // Separate from the bank fields above: this is who the invoice is
+  // addressed to, not where the money lands. GSTIN already exists below
+  // (`gstin`, 3.2/3.3/B1.6) — reused here rather than duplicated.
+  // billingLegalName is deliberately distinct from companyName above: a
+  // partner can trade under one name (companyName, shown throughout the
+  // app) while being registered, for GST/invoicing purposes, under a
+  // different legal entity name. billingAddress is likewise distinct from
+  // the buyer-facing `address` field — that one is a buyer's personal
+  // address, this is a business billing address.
+  billingLegalName            String?
+  billingAddress              String?
+  billingAccountsContactName  String?
+  billingAccountsContactEmail String?
+  billingAccountsContactPhone String?
+
+  // B12.1/B12.4 — RazorpayX payout account. A contact + fund account are
+  // created once at onboarding and reused for every release, instead of being
+  // rebuilt from the release request each time (which left no pre-validated
+  // state and no status for the partner to see).
+  razorpayContactId     String?
+  razorpayFundAccountId String?
+  // PENDING_VALIDATION → ACTIVE | NEEDS_CLARIFICATION | SUSPENDED.
+  // NEEDS_CLARIFICATION is the penny-drop-failed / admin-flagged state that
+  // the review and clarification screens read.
+  payoutAccountStatus   String?
+  payoutAccountNote     String?
+  payoutValidatedAt     DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -104,6 +265,7 @@ model User {
   properties        Property[]
   assignedLeads     Lead[]                 @relation("PartnerLeads")
   buyerLeads        Lead[]                 @relation("BuyerLeads")
+  partnerAddedLeads Lead[]                 @relation("PartnerAddedLeads")
   userDocuments     UserDocument[]
   subscriptions     UserSubscription[]
   tickets           ServiceTicket[]
@@ -117,6 +279,18 @@ model User {
   disputes          Dispute[]
   reviews           PropertyReview[]
   supportTickets    PartnerSupportTicket[]
+  commissionOverrides PartnerCommissionOverride[]
+  changeRequests      PropertyChangeRequest[]
+  builderProjects     Project[] @relation("BuilderProjects")
+  mandates            ExclusiveMandate[]
+  dataAcknowledgments PartnerDataAcknowledgment[]
+  // R29 — advisor referrals: this user as the referring advisor, and
+  // (separately) this user as a referred buyer, once matched.
+  advisorReferrals    AdvisorReferral[] @relation("AdvisorReferrals")
+  referredAsBuyer     AdvisorReferral[] @relation("ReferredAsBuyer")
+  // R28 — brokerage invoices for units sold in this builder's own projects.
+  builderInvoices     BuilderInvoice[]
 
   @@index([phone])
+  @@index([deletedAt])
 }

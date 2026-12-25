@@ -41,6 +41,14 @@ model LocalityInsight {
   buyVsRent                Json?     // { buyerDemandPct, sellerDemandPct, avgRentByBhk:{}, rentalYieldPct, rentTrend1yPct }
   faqs                     Json?     // [{ question, answer }]
 
+  // locality-page-backend-spec.md — redesigned /locality/<city>/<locality> page
+  headline                 String?   // "Where the IT corridor meets family homes" (4-10 words)
+  about                    String?   // plain-language description, 80-150 words
+  livability               Json?     // { [name]: number 0-10 } — one speedometer per key (safety, walkability, ...)
+  localTruth               Json?     // [{ note, source? }] — field-team / local-enquiry notes
+  mapCenter                Json?     // { lat, lng } — used for a "View on map" link
+  lastReviewedBy           String?   // team/role, not a personal name — shown as "reviewed by ..."
+
   dataAsOfDate             DateTime
   updatedByAdminId         String?  @db.ObjectId
   createdAt                DateTime @default(now())
@@ -49,4 +57,23 @@ model LocalityInsight {
   @@unique([city, locality])
   @@index([city])
   @@index([citySlug, localitySlug])
+}
+
+// ─── LOCALITY SUGGESTION ──────────────────────────────────────────────────────
+// A locality a partner or admin typed because it was not in the list when adding a listing. It shows in the dropdown
+// straight away; admins are notified to fill in the full LocalityInsight in the CMS, and the row is RESOLVED then.
+// `key` is the lower-cased "city|locality", so the same place typed two ways is one row.
+model LocalitySuggestion {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  key           String   @unique
+  city          String
+  locality      String
+  status        String   @default("PENDING") // PENDING | RESOLVED
+  addedByUserId String   @db.ObjectId
+  resolvedAt    DateTime?
+  createdAt     DateTime @default(now())
+
+  @@index([status])
+  @@index([city])
+  @@index([addedByUserId, createdAt])
 }

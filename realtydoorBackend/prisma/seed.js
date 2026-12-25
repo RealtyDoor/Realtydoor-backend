@@ -14,6 +14,7 @@
 require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
+const { nextRefCode } = require('../src/lib/refCode');
 
 // ─── Clerk IDs — replace with real IDs from your Clerk dashboard ─────────────
 const ADMIN_CLERK_ID    = 'user_seed_admin_001';
@@ -25,13 +26,36 @@ const USER2_CLERK_ID    = 'user_seed_user_002';
 
 const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
 
+// email is no longer a Prisma unique selector — uniqueness moved to a partial
+// index (scripts/createEmailUniqueIndex.js) so a soft-deleted row doesn't
+// reserve an address forever, and dropping @unique also drops email from
+// UserWhereUniqueInput. So prisma.user.upsert({ where: { email } }) is no
+// longer valid; this keeps email as the seed's identity key via an explicit
+// find-then-write. Deliberately still keyed on email, not clerkId: the Clerk
+// IDs above are meant to be swapped for real ones from your own dashboard,
+// and matching on email is what lets a re-seed repair the clerkId on rows
+// that already exist instead of trying to create duplicates.
+// Bug, 2026-10-12 — `create` never set `refCode`, and User.refCode is a
+// plain `@unique` (not sparse/partial) on MongoDB: the FIRST document ever
+// created with it missing silently claims the implicit null slot, and the
+// very next one collides with `Unique constraint failed on the constraint:
+// User_refCode_key`. Real application signups never hit this (every real
+// path — auth.service.js's createAccount/syncUserByClerkId — already calls
+// nextRefCode()); only this seed script, creating five users in a row with
+// none of them given one, did. Now mirrors what those real paths do.
+async function upsertUserByEmail({ email, update, create }) {
+  const existing = await prisma.user.findFirst({ where: { email } });
+  if (existing) return prisma.user.update({ where: { id: existing.id }, data: update });
+  return prisma.user.create({ data: { ...create, refCode: await nextRefCode('user') } });
+}
+
 async function main() {
   console.log('🌱  Starting seed...\n');
 
   // ── 1. Users ──────────────────────────────────────────────────────────────
 
-  const admin = await prisma.user.upsert({
-    where:  { email: 'admin@realtydoor.com' },
+  const admin = await upsertUserByEmail({
+    email:  'admin@realtydoor.com',
     update: { clerkId: ADMIN_CLERK_ID, role: 'ADMIN' },
     create: {
       clerkId: ADMIN_CLERK_ID, name: 'Admin User',
@@ -42,8 +66,8 @@ async function main() {
   console.log(`✅  Admin    : ${admin.email}  (id: ${admin.id})`);
 
   // Partner 1 — KYC verified, active listings, settings + bank seeded
-  const partner = await prisma.user.upsert({
-    where:  { email: 'partner@realtydoor.com' },
+  const partner = await upsertUserByEmail({
+    email:  'partner@realtydoor.com',
     update: {
       clerkId: PARTNER_CLERK_ID,
       visitDays: ['Mon','Tue','Wed','Thu','Fri','Sat'],
@@ -55,7 +79,6 @@ async function main() {
       bankName: 'HDFC Bank', bankBranch: 'Baner Branch, Pune',
       bankAccountNo: '50100123456280', bankIfsc: 'HDFC0001234',
       bankHolderName: 'Rajdeep Kumar',
-      razorpayRouteAccountId: 'acc_seed_partner_001',
       bankLinkedAt: new Date('2024-01-10'),
     },
     create: {
@@ -78,15 +101,14 @@ async function main() {
       bankName: 'HDFC Bank', bankBranch: 'Baner Branch, Pune',
       bankAccountNo: '50100123456280', bankIfsc: 'HDFC0001234',
       bankHolderName: 'Rajdeep Kumar',
-      razorpayRouteAccountId: 'acc_seed_partner_001',
       bankLinkedAt: new Date('2024-01-10'),
     },
   });
   console.log(`✅  Partner1 : ${partner.email}  (id: ${partner.id})`);
 
   // Partner 2 — KYC pending (admin /kyc queue)
-  const partner2 = await prisma.user.upsert({
-    where:  { email: 'partner2@realtydoor.com' },
+  const partner2 = await upsertUserByEmail({
+    email:  'partner2@realtydoor.com',
     update: { clerkId: PARTNER2_CLERK_ID },
     create: {
       clerkId: PARTNER2_CLERK_ID, name: 'Priya Sharma',
@@ -101,8 +123,8 @@ async function main() {
   console.log(`✅  Partner2 : ${partner2.email}  (id: ${partner2.id})`);
 
   // Buyer 1
-  const user = await prisma.user.upsert({
-    where:  { email: 'user@realtydoor.com' },
+  const user = await upsertUserByEmail({
+    email:  'user@realtydoor.com',
     update: { clerkId: USER_CLERK_ID },
     create: {
       clerkId: USER_CLERK_ID, name: 'Suresh Mehta',
@@ -113,8 +135,8 @@ async function main() {
   console.log(`✅  User1    : ${user.email}  (id: ${user.id})`);
 
   // Buyer 2
-  const user2 = await prisma.user.upsert({
-    where:  { email: 'user2@realtydoor.com' },
+  const user2 = await upsertUserByEmail({
+    email:  'user2@realtydoor.com',
     update: { clerkId: USER2_CLERK_ID },
     create: {
       clerkId: USER2_CLERK_ID, name: 'Anita Joshi',
@@ -334,8 +356,14 @@ async function main() {
     {
       buyerName: 'Suresh Mehta', buyerEmail: 'user@realtydoor.com', buyerPhone: '+919000000003',
       buyerId: user.id, propertyId: propBaner.id,
+      // createdAt is set explicitly: @default(now()) would stamp today while
+      // assignedAt sits 10 days back, making every derived duration negative
+      // and poisoning the analytics medians.
+      createdAt: daysAgo(12),
       status: 'CLOSED', assignedPartnerId: partner.id, assignedAt: daysAgo(10),
-      isOtpVerified: true, otpVerifiedAt: daysAgo(8),
+      // An OTP can only exist on a lead that was scheduled, so a seeded
+      // OTP-verified lead needs a slot too.
+      siteVisitScheduledAt: daysAgo(8), isOtpVerified: true, otpVerifiedAt: daysAgo(8),
       buyerFeedbackStatus: 'VERIFIED_CLOSED', feedbackReceivedAt: daysAgo(6),
       whatsappSentAt: daysAgo(7),
       visitNotes: 'Site visit completed. Buyer very interested and ready to proceed.',
@@ -345,8 +373,9 @@ async function main() {
     {
       buyerName: 'Anita Joshi', buyerEmail: 'user2@realtydoor.com', buyerPhone: '+919000000005',
       buyerId: user2.id, propertyId: propBaner.id,
+      createdAt: daysAgo(7),
       status: 'SITE_VISIT_DONE', assignedPartnerId: partner.id, assignedAt: daysAgo(5),
-      isOtpVerified: true, otpVerifiedAt: daysAgo(4),
+      siteVisitScheduledAt: daysAgo(4), isOtpVerified: true, otpVerifiedAt: daysAgo(4),
       buyerFeedbackStatus: 'STILL_DECIDING', feedbackReceivedAt: daysAgo(3),
       whatsappSentAt: daysAgo(4),
     },
@@ -354,6 +383,7 @@ async function main() {
     {
       buyerName: 'Vikram Singh', buyerEmail: 'vikram.singh@test.com', buyerPhone: '+919111222333',
       propertyId: propKothrud.id,
+      createdAt: daysAgo(3),
       status: 'ASSIGNED', assignedPartnerId: partner.id, assignedAt: daysAgo(2),
       buyerFeedbackStatus: 'PENDING',
     },
@@ -367,8 +397,9 @@ async function main() {
     {
       buyerName: 'Ravi Kapoor', buyerEmail: 'ravi.kapoor@test.com', buyerPhone: '+919333444555',
       propertyId: propKothrud.id,
+      createdAt: daysAgo(22),
       status: 'DROPPED', assignedPartnerId: partner.id, assignedAt: daysAgo(20),
-      isOtpVerified: true, otpVerifiedAt: daysAgo(18),
+      siteVisitScheduledAt: daysAgo(18), isOtpVerified: true, otpVerifiedAt: daysAgo(18),
       buyerFeedbackStatus: 'VERIFIED_DROPPED', feedbackReceivedAt: daysAgo(15),
       whatsappSentAt: daysAgo(16),
       dropRequestedByPartner: true, dropRequestNote: 'Buyer stopped responding after site visit.',
@@ -449,6 +480,9 @@ async function main() {
         razorpayTransferId: 'trf_seed_001',
         amount: 85000, currency: 'INR',
         status: 'RELEASED',
+        // Same reason as the leads: without this, releasedAt lands 6 days
+        // BEFORE createdAt and the escrow-float hold time comes out negative.
+        createdAt: daysAgo(9),
         heldAt: daysAgo(9), releasedAt: daysAgo(6),
         releasedByAdminId: admin.id,
         adminNote: 'Deal confirmed by both parties. Token released to seller.',
@@ -542,6 +576,10 @@ async function main() {
 
   // ── 7. Loan Applications ──────────────────────────────────────────────────
 
+  // Dev feedback, 2026-10-08 (L4) — statusHistory is Json[] of
+  // {status, at, note}, not bare status strings; these fixtures were
+  // never updated when that type changed.
+  const loanHistoryEntry = (status, at, note = null) => ({ status, at: at.toISOString(), note });
   const loanDefs = [
     {
       userId: user.id, propertyId: propBaner.id,
@@ -549,14 +587,20 @@ async function main() {
       loanAmountRequestedPaise: 680000000, // ₹68 lakh (paise)
       status: 'AWAITING_SANCTION',
       adminNote: 'Documents verified. Sent to HDFC on 2024-01-20.',
-      statusHistory: ['DOCUMENTS_PENDING', 'DOCUMENTS_SUBMITTED', 'DOCUMENTS_VERIFIED', 'SENT_TO_BANK', 'AWAITING_SANCTION'],
+      statusHistory: [
+        loanHistoryEntry('DOCUMENTS_PENDING', new Date('2024-01-15T00:00:00Z')),
+        loanHistoryEntry('DOCUMENTS_SUBMITTED', new Date('2024-01-17T00:00:00Z')),
+        loanHistoryEntry('DOCUMENTS_VERIFIED', new Date('2024-01-19T00:00:00Z')),
+        loanHistoryEntry('SENT_TO_BANK', new Date('2024-01-20T00:00:00Z')),
+        loanHistoryEntry('AWAITING_SANCTION', new Date('2024-01-20T00:00:00Z'), 'Documents verified. Sent to HDFC on 2024-01-20.'),
+      ],
     },
     {
       userId: user2.id, propertyId: propKothrud.id,
       preferredBank: 'SBI',
       loanAmountRequestedPaise: 220000000, // ₹22 lakh (paise)
       status: 'DOCUMENTS_PENDING',
-      statusHistory: ['DOCUMENTS_PENDING'],
+      statusHistory: [loanHistoryEntry('DOCUMENTS_PENDING', new Date('2024-02-01T00:00:00Z'))],
     },
   ];
 
@@ -647,33 +691,9 @@ async function main() {
 
   // ── 10. Team Members ──────────────────────────────────────────────────────
 
-  const teamDefs = [
-    {
-      name: 'Vikram Nair', title: 'Founder & CEO', email: 'vikram@realtydoor.com',
-      avatarUrl: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=400',
-      sortOrder: 1, isActive: true,
-    },
-    {
-      name: 'Shreya Gupta', title: 'Head of Partnerships', email: 'shreya@realtydoor.com',
-      avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=400',
-      sortOrder: 2, isActive: true,
-    },
-    {
-      name: 'Arun Menon', title: 'Lead Engineer', email: 'arun@realtydoor.com',
-      avatarUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=400',
-      sortOrder: 3, isActive: true,
-    },
-  ];
-
-  for (const tData of teamDefs) {
-    const existing = await prisma.teamMember.findFirst({ where: { email: tData.email } });
-    if (!existing) {
-      await prisma.teamMember.create({ data: tData });
-      console.log(`✅  Team     : ${tData.name} — ${tData.title}`);
-    } else {
-      console.log(`⏭   Team     : ${tData.name}`);
-    }
-  }
+  // T50 — no sample team here: the public About page reads these rows, and invented people must not appear on it.
+  // Add real team members from the admin CMS (Team) instead.
+  console.log('⏭   Team     : none seeded (add real members in the admin CMS)');
 
   // ── 11. Locality Insights ─────────────────────────────────────────────────
 
@@ -1316,8 +1336,17 @@ async function main() {
     { key: 'support_email',          value: 'support@realtydoor.in',                                            description: 'Customer support email address',                 isPublic: true,  updatedByAdminId: admin.id },
     { key: 'rera_disclaimer',        value: 'RERA registrations vary by state. Verify at maharera.mahaonline.gov.in before investing.', description: 'RERA disclaimer shown on listings', isPublic: true, updatedByAdminId: admin.id },
     { key: 'platform_commission_pct', value: '2',                                                               description: 'Platform commission % on closed deals',          isPublic: false, updatedByAdminId: admin.id },
-    { key: 'escrow_token_min_paise', value: '5000000',                                                          description: 'Minimum token advance in paise (₹50,000)',       isPublic: false, updatedByAdminId: admin.id },
-    { key: 'razorpay_webhook_secret', value: 'whsec_seed_placeholder',                                          description: 'Razorpay webhook HMAC signing secret',           isPublic: false, updatedByAdminId: admin.id },
+    // Replaces the old 'escrow_token_min_paise'. Nothing ever read that key —
+    // escrow.service.js reads rupees, so the paise key was a dead second
+    // source of truth for the same threshold. Value matches the code default,
+    // so this is plumbing only, no change to the business rule.
+    // Dev feedback, 2026-10-08 (P3) — public now: the frontend's token-
+    // amount form needs its own floor/ceiling instead of hardcoding
+    // 50000/10%, and GET /config/public is the only read path it has.
+    { key: 'escrow_min_amount_rupees', value: '50000',                                                          description: 'Minimum token advance in rupees',                isPublic: true, updatedByAdminId: admin.id },
+    { key: 'escrow_max_token_pct', value: '10',                                                                description: 'Maximum token advance, as a % of the deal/listing price', isPublic: true, updatedByAdminId: admin.id },
+    { key: 'escrow_refund_window_hours', value: '48',                                                           description: 'Hours after escrow is HELD that a buyer self-cancel still auto-refunds', isPublic: false, updatedByAdminId: admin.id },
+    { key: 'escrow_auto_escalate_days', value: '14',                                                            description: 'Days a HELD escrow may sit before the daily job notifies admins', isPublic: false, updatedByAdminId: admin.id },
     { key: 'telecaller_phone',       value: '+919844412345',                                                    description: 'Shared "Contact agent" number shown to buyers (partner phone is never exposed)', isPublic: true, updatedByAdminId: admin.id },
     { key: 'max_active_inquiries',   value: '5',                                                                description: 'Max simultaneous non-closed inquiries per buyer', isPublic: false, updatedByAdminId: admin.id },
     { key: 'max_inquiries_per_day',  value: '3',                                                                description: 'Max inquiries a buyer may submit per IST calendar day', isPublic: false, updatedByAdminId: admin.id },

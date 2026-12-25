@@ -1,0 +1,40 @@
+// ─── CALL LOG (MCube cloud telephony, 25 Nov 2026) ────────────────────────────
+// One row per phone call made or received on the company number. MCube sends the call twice to the webhook (when it starts, and when it
+// ends), both with the same callId, so the row is created on the first and filled in by the second. Additive: no existing collection changes.
+// leadId and agentUserId are plain scalars (no relation), like LeadNote.leadId: a call record must never block deleting a lead or a user.
+
+model CallLog {
+  id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  callId          String    @unique // MCube's own id for the call
+  direction       String // inbound | outbound
+  customerPhone   String // the buyer's number, digits only
+  agentPhone      String? // the staff member's number, digits only
+  agentName       String? // as MCube knows the agent
+  did             String? // the company number the call went through
+  dialStatus      String? // ANSWER | CANCEL | Executive Busy | Busy | NoAnswer
+  startedAt       DateTime?
+  endedAt         DateTime?
+  answeredSeconds Int?
+  disconnectedBy  String? // Customer | Agent
+  groupName       String?
+  recordingUrl    String? // our private copy (bucket folder call-recordings/, signed links only) once copied; MCube's link until then
+  sourceRecordingUrl String? // MCube's own link, kept so the copy can be retried
+  recordingCopiedAt  DateTime?
+  totalSeconds    Int? // MCube's callduration: ringing plus talk
+  refId           String? // our reference sent with the call (the lead id)
+  // Missed inbound call: someone must call the buyer back by this time. Closed when a later outbound call to the number is answered,
+  // or when staff press "Called back".
+  callbackDueAt   DateTime?
+  callbackDoneAt  DateTime?
+  callbackDoneBy  String?   @db.ObjectId
+  leadId          String?   @db.ObjectId // the lead this call was matched to, if any
+  agentUserId     String?   @db.ObjectId // the staff member this call was matched to, if any
+  noteWrittenAt   DateTime? // set once the call's note was added to the lead, so a repeated event never writes it twice
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([leadId, startedAt])
+  @@index([customerPhone, startedAt])
+  @@index([agentUserId, startedAt])
+  @@index([callbackDueAt])
+}

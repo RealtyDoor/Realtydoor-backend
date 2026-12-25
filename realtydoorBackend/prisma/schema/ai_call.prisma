@@ -1,0 +1,99 @@
+// ─── AI CALLS (Ringg, "Preeti", 3 Dec 2026) ─────────────────────────────────────
+// Plan: admin-nextjs/docs/AI_CALLING_PLAN.md. Additive: no existing collection changes. leadId is a plain scalar (no relation), like
+// CallLog.leadId: an AI call record must never block deleting a lead.
+
+// What Preeti may say about one project. Keyed by the project name exactly as leads carry it (Lead.campaign from the ad-form mapping,
+// or the first project in Lead.propertyInterest), because production has no Project rows yet. A brief is used on calls only once
+// approved; any edit clears the approval, so nothing unapproved is ever said to a buyer.
+model AiCallBrief {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  projectLabel String    @unique // e.g. "Vrunda City"
+  // Other spellings leads carry for the same project ("Aashrithaa Divine Phase 2"), matched case-insensitively.
+  aliases      String[]
+  area         String? // e.g. "Hoskote"
+  facts        String // the approved brief: location, configurations, price range, possession, features, RERA. Plain text.
+  locationQuestion String? // optional extra question for this project, e.g. "Is Hoskote a good location for you?"
+  // Knowledge base (3 Dec 2026): the same approved project page is read by BDEs on the lead screen and sent to Preeti.
+  qa           Json? // [{ q, a }] real buyer questions with approved answers
+  objections   Json? // [{ objection, reply }]
+  brochureUrl  String? // https link to the brochure (PDF)
+  mapUrl       String? // https link to the location on a map
+  approvedAt   DateTime?
+  approvedBy   String?   @db.ObjectId
+  updatedBy    String?   @db.ObjectId
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// One AI call placed through Ringg. Created when the call is started; phase 2 (webhook) fills in the result.
+model AiCall {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  ringgCallId   String    @unique
+  leadId        String    @db.ObjectId
+  startedBy     String?   @db.ObjectId // staff member who pressed the button; null when started automatically
+  leadType      String // AD_LEAD | OLD_CRM_LEAD | AREA_LIST
+  projectLabel  String?
+  status        String    @default("REGISTERED") // REGISTERED | ONGOING | COMPLETED | NO_ANSWER | FAILED | CANCELLED
+  subStatus     String?
+  // What was sent to Ringg (the agent's variables), kept so a call can be understood later. Never holds secrets.
+  variables     Json?
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+  durationSeconds Int?
+  summary       String?
+  analysis      Json? // Ringg's Advanced Analysis answers
+  transcript    Json?
+  recordingUrl  String?
+  costPaise     Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([leadId, startedAt])
+  @@index([status, startedAt])
+}
+
+// ─── KNOWLEDGE BASE (3 Dec 2026) ────────────────────────────────────────────────
+// Call scripts per kind of lead. Read by BDEs beside the lead and by Preeti. Like briefs: any edit clears the approval, and only an
+// approved script is shown or sent.
+model KnowledgeScript {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  leadType    String    @unique // AD_LEAD | OLD_CRM_LEAD | AREA_LIST
+  opening     String
+  questions   String // one per line, in order
+  visitOffer  String
+  closing     String
+  approvedAt  DateTime?
+  approvedBy  String?   @db.ObjectId
+  updatedBy   String?   @db.ObjectId
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// Team guides (how we work): internal only, never read to buyers, so no approval step.
+model KnowledgeGuide {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  title     String
+  category  String   @default("General") // e.g. Calling, Leads, Visits, Money
+  body      String
+  updatedBy String?  @db.ObjectId
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+}
+
+// A buyer's question nobody could answer on a call. A manager answers it; it can then be added to that project's Q&A.
+model KnowledgeQuestion {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  projectLabel String?
+  leadId       String?   @db.ObjectId
+  question     String
+  askedBy      String?   @db.ObjectId
+  answer       String?
+  answeredAt   DateTime?
+  answeredBy   String?   @db.ObjectId
+  addedToQaAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([answeredAt, createdAt])
+}

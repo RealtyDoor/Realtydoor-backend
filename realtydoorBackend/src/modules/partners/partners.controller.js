@@ -2,14 +2,32 @@ const { success, created } = require('../../utils/ApiResponse');
 const { parsePagination, paginate } = require('../../utils/pagination');
 const service = require('./partners.service');
 const {
-  updateProfileSchema,
+  updateProfileSchema, unsupportedProfileFields,
   updateSettingsSchema,
-  updateBankAccountSchema,
-  createSupportTicketSchema,
+  updateBankAccountSchema, updateBillingSchema,
+  createSupportTicketSchema, supportTicketReplySchema,
+  acceptTermsSchema,
+  createPayoutAccountSchema,
+  requestPayoutAccountChangeSchema,
 } = require('./partners.validator');
 const ApiError = require('../../utils/ApiError');
 
 const VALID_LISTING_STATUSES = ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'];
+
+async function acceptTerms(req, res, next) {
+  try {
+    const { version } = acceptTermsSchema.parse(req.body);
+    const result = await service.acceptPartnerTerms(req.user.id, version, req.ip);
+    success(res, result, 'Terms accepted');
+  } catch (err) { next(err); }
+}
+
+async function recordKycConsent(req, res, next) {
+  try {
+    const result = await service.recordKycConsent(req.user.id);
+    success(res, result, 'KYC consent recorded');
+  } catch (err) { next(err); }
+}
 
 async function submitKyc(req, res, next) {
   try {
@@ -28,6 +46,12 @@ async function getProfile(req, res, next) {
 
 async function updateProfile(req, res, next) {
   try {
+    const unsupported = unsupportedProfileFields(req.body);
+    if (unsupported.length) {
+      throw new ApiError(400, `These profile fields cannot be saved yet: ${unsupported.join(', ')}.`, {
+        code: 'UNSUPPORTED_PROFILE_FIELDS', fields: unsupported,
+      });
+    }
     const data = updateProfileSchema.parse(req.body);
     const profile = await service.updateProfile(req.user.id, data);
     success(res, profile, 'Profile updated');
@@ -64,6 +88,15 @@ async function getFinanceSummary(req, res, next) {
   try {
     const summary = await service.getFinanceSummary(req.user.id);
     success(res, summary);
+  } catch (err) { next(err); }
+}
+
+// R31 / B12.6 — per-deal payout status + UTR for the Released screen.
+async function listMyPayouts(req, res, next) {
+  try {
+    const { page, limit, skip } = parsePagination(req.query);
+    const { data, total } = await service.listMyPayouts(req.user.id, skip, limit);
+    success(res, paginate(data, total, page, limit));
   } catch (err) { next(err); }
 }
 
@@ -111,6 +144,44 @@ async function updateBankAccount(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function getBilling(req, res, next) {
+  try {
+    success(res, await service.getBilling(req.user.id));
+  } catch (err) { next(err); }
+}
+
+async function updateBilling(req, res, next) {
+  try {
+    const data = updateBillingSchema.parse(req.body);
+    success(res, await service.updateBilling(req.user.id, data), 'Billing details updated');
+  } catch (err) { next(err); }
+}
+
+async function getPayoutAccount(req, res, next) {
+  try {
+    success(res, await service.getPayoutAccount(req.user.id));
+  } catch (err) { next(err); }
+}
+
+async function createPayoutAccount(req, res, next) {
+  try {
+    const data = createPayoutAccountSchema.parse(req.body);
+    const result = await service.createPayoutAccount(req.user.id, data, req.user.kycStatus);
+    created(res, result, result.payoutAccountStatus === 'ACTIVE'
+      ? 'Payout account registered and verified'
+      : 'Payout account registered — under review');
+  } catch (err) { next(err); }
+}
+
+// BE-14 — the only way to change an ACTIVE account's bank details.
+async function requestPayoutAccountChange(req, res, next) {
+  try {
+    const data = requestPayoutAccountChangeSchema.parse(req.body);
+    const result = await service.requestPayoutAccountChange(req.user.id, data);
+    created(res, result, 'Payout account change request submitted — pending admin review');
+  } catch (err) { next(err); }
+}
+
 async function getSupportTickets(req, res, next) {
   try {
     const { page, limit, skip } = parsePagination(req.query);
@@ -134,10 +205,19 @@ async function createSupportTicket(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function replyToSupportTicket(req, res, next) {
+  try {
+    const { message } = supportTicketReplySchema.parse(req.body);
+    const saved = await service.replyToSupportTicket(req.user.id, req.params.id, message);
+    created(res, saved, 'Reply sent');
+  } catch (err) { next(err); }
+}
+
 module.exports = {
-  submitKyc, getProfile, updateProfile, uploadProfilePhoto, getListing, getMyListings,
-  getFinanceSummary, getAnalytics, getRatings,
+  acceptTerms, recordKycConsent, submitKyc, getProfile, updateProfile, uploadProfilePhoto, getListing, getMyListings,
+  getFinanceSummary, getAnalytics, getRatings, listMyPayouts,
   getSettings, updateSettings,
-  getBankAccount, updateBankAccount,
-  getSupportTickets, getSupportTicketById, createSupportTicket,
+  getBankAccount, updateBankAccount, getBilling, updateBilling,
+  getPayoutAccount, createPayoutAccount, requestPayoutAccountChange,
+  getSupportTickets, getSupportTicketById, createSupportTicket, replyToSupportTicket,
 };

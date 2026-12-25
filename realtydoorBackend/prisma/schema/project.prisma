@@ -1,0 +1,174 @@
+// ─── PROJECT ──────────────────────────────────────────────────────────────────
+// Docs 4.10 / 4.11, R22 / R23 — a developer-led multi-unit project (an
+// apartment complex, a township), distinct from a single-unit Property
+// listing. A BUILDER partner's inventory lives here, not as individual
+// partner-owned Property rows — a project can hold hundreds of units, which
+// is unit TRACKING (count, type, price, status), not hundreds of standalone
+// listings each needing its own photos, description and approval.
+//
+// Reuses PublishStatus rather than a dedicated enum — the same lifecycle
+// (submit, approve, request changes, reject) applies identically, and the
+// request-changes / resubmit pattern already built for Property
+// (listings.admin.service.js) is the template this follows.
+
+model Project {
+  id      String  @id @default(auto()) @map("_id") @db.ObjectId
+  title   String
+  slug    String  @unique
+  description String
+
+  builderId String @db.ObjectId
+  builder   User   @relation("BuilderProjects", fields: [builderId], references: [id])
+
+  address  String
+  locality String
+  city     String
+  state    String
+  pincode  String
+  latitude  Float?
+  longitude Float?
+
+  // ─── Approvals (4.10) ──────────────────────────────────────────────────────
+  // Each is optional on purpose — a project can be submitted with some
+  // approvals still pending, and the admin review screen needs to see
+  // exactly which ones, not a single pass/fail flag.
+  reraProjectNumber         String?
+  approvedPlanUrl           String?
+  approvedPlanStatus        ApprovalStatus @default(PENDING)
+  commencementCertificateUrl String?
+  commencementStatus        ApprovalStatus @default(PENDING)
+  landTitleDocUrl           String?
+  landTitleStatus           ApprovalStatus @default(PENDING)
+  // RERA mandates sale proceeds into a separate, designated account — not
+  // the builder's general account. Bank details, not a Razorpay account.
+  designatedAccountBankName   String?
+  designatedAccountNumber     String?
+  designatedAccountIfsc       String?
+
+  // R28 — brokerage rate RealtyDoor charges this builder per unit sold.
+  // Nullable: falls back to a platform default (config key
+  // default_builder_brokerage_pct), same pattern as commission.service.js's
+  // DEFAULT_FEE_PCT, rather than blocking invoicing until admin sets one.
+  brokeragePct Float?
+
+  // ─── Lifecycle ──────────────────────────────────────────────────────────────
+  publishStatus PublishStatus @default(PENDING_APPROVAL)
+  rejectionNote String?
+
+  // 4.15's equivalent for a project — admin asks for specific fixes rather
+  // than rejecting outright. Mirrors Property.requestedChanges exactly.
+  requestedChanges          String[]
+  requestedChangesNote      String?
+  changesRequestedAt        DateTime?
+  changesRequestedByAdminId String?   @db.ObjectId
+
+  reviewedByAdminId String?   @db.ObjectId
+  reviewedAt        DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  units ProjectUnit[]
+  invoices BuilderInvoice[]
+
+  @@index([builderId])
+  @@index([publishStatus])
+  @@index([city, locality, publishStatus])
+}
+
+// Admin's per-approval-item review state. Deliberately not just a boolean —
+// "pending" and "rejected" need different handling on the review screen, and
+// a document can be resubmitted after rejection the same way a KYC document
+// can (checklist.service.js's PropertyDocument).
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─── PROJECT UNIT ─────────────────────────────────────────────────────────────
+// Inventory tracking (4.10, R23) — count, type, carpet area, price, status.
+// Not a Property row: a unit only becomes a full listing if someone
+// specifically creates one for it (out of scope here — nothing does that
+// automatically).
+
+model ProjectUnit {
+  id        String  @id @default(auto()) @map("_id") @db.ObjectId
+  projectId String  @db.ObjectId
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // e.g. "A-1203" — builder's own numbering, free text since every builder's
+  // convention differs (tower-floor-number, block-unit, etc.).
+  unitNumber String
+  unitType   PropertyType?
+  bhk        Int?
+  carpetArea Float?
+  builtUpArea Float?
+  price      Float?
+  floorNumber Int?
+  // Tower / block / wing / phase (owner, 6 Dec 2026), e.g. "A", "Tower 2", "Block C". Free text like unitNumber. Used to group the
+  // floor-by-floor grid. Optional: plots and villas usually have none.
+  tower      String?
+  // Same words as Property.facing ("North", "North-East", ...).
+  facing     String?
+  // Plotted and phased projects (owner, 6 Dec 2026). All optional: no `db push` needed.
+  // "Phase 1", "Phase 2": free text like tower.
+  phase          String?
+  // Joint development: whose share the unit is in, "LANDOWNER" or "DEVELOPER" (validator). Never shown to buyers.
+  share          String?
+  cornerSite     Boolean?
+  // As the builder writes it, e.g. "30x40", "40 x 60 ft".
+  plotDimensions String?
+  // Square feet.
+  plotArea       Float?
+  // Width of the road in front, in feet.
+  roadWidth      Float?
+
+  // Unit info sheet (owner, 6 Dec 2026): the builder's own booking, payment and loan record for the unit. Builder and admin only:
+  // never in any public read (see projects/unitFields.js). Totals and the balance are worked out, never stored. All optional.
+  customerName     String?
+  customerPhone    String?
+  customerEmail    String?
+  bookingNumber    String?
+  bookingDate      DateTime?
+  agreementAmount  Float?
+  agreementGst     Float?
+  otherCharges     Float?
+  otherChargesGst  Float?
+  totalPaid        Float?
+  // What the buyer owes by now under the construction-linked plan ("due as per work").
+  dueAsPerWork     Float?
+  loanNumber       String?
+  loanBank         String?
+  // NOT_APPLIED, APPLIED, SANCTIONED, PART_DISBURSED, DISBURSED, REJECTED (validator); sub status is the bank's own words.
+  loanStatus       String?
+  loanSubStatus    String?
+  loanAmount       Float?
+  disbursedAmount  Float?
+  infoUpdatedAt    DateTime?
+  infoUpdatedByName String?
+
+  status ProjectUnitStatus @default(AVAILABLE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  invoice BuilderInvoice?
+
+  // A builder re-numbering or re-entering the same unit twice is a data
+  // error worth catching rather than silently duplicating inventory.
+  @@unique([projectId, unitNumber])
+  @@index([projectId])
+  @@index([projectId, status])
+}
+
+enum ProjectUnitStatus {
+  AVAILABLE
+  BOOKED
+  SOLD
+  // A builder taking a unit off the market temporarily (e.g. a show flat),
+  // distinct from BOOKED (a buyer has committed) and SOLD (deal closed).
+  ON_HOLD
+  // Let out instead of sold (owner, 6 Dec 2026). Not available, no brokerage invoice.
+  RENTED
+}

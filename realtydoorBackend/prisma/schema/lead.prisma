@@ -12,19 +12,124 @@ model Lead {
   buyerId           String?    @db.ObjectId
   buyer             User?      @relation("BuyerLeads", fields: [buyerId], references: [id])
   buyerMessage      String?
-  propertyId        String     @db.ObjectId
-  property          Property   @relation(fields: [propertyId], references: [id])
+  // Optional since admin can log a lead for a property that isn't listed yet
+  // (POST /admin/leads) — propertyInterest below carries the free text in
+  // that case. Buyer-submitted and partner-added leads always set it.
+  // Consumers must treat `property` as nullable.
+  propertyId        String?    @db.ObjectId
+  property          Property?  @relation(fields: [propertyId], references: [id])
+  propertyInterest  String? // free text, only when propertyId is null
+  // backend-work-still-open.md #3 — a free-text (propertyInterest-only)
+  // lead has no property to pull a city from, so rate-card resolution
+  // (commission.service.js's resolveRateCard) could never find a city-level
+  // card for it. Required by the admin lead-creation validator whenever
+  // propertyId is absent, rather than guessed by parsing propertyInterest.
+  city              String?
+  budget            String?
+  source            LeadSource @default(WEBSITE)
+  // The marketing campaign this lead came from, typed by whoever logged it. Only campaign leads are assigned automatically, in rotation.
+  campaign          String?
   status            LeadStatus @default(UNASSIGNED)
+
+  // Manual entry provenance — exactly one of these is set (neither, for a
+  // buyer's own WEBSITE submission).
+  addedByPartnerId String? @db.ObjectId
+  addedByPartner   User?   @relation("PartnerAddedLeads", fields: [addedByPartnerId], references: [id])
+  addedByAdminId   String? @db.ObjectId
+
+  // docs-backend-gaps-handoff.md #4 — required when a THIRD PARTY (partner or
+  // admin) is the one claiming this buyer's data; the buyer hasn't directly
+  // interacted with the platform, so someone else is attesting consent on
+  // their behalf. Not required for a buyer's own WEBSITE submission — they
+  // are the one submitting, so there is no third party to attest for them.
+  // Timestamp-presence, the same convention as User.kycConsentAt /
+  // partnerTermsAcceptedAt elsewhere in this schema, rather than a bare
+  // boolean — it is also the evidentiary record of *when* consent was given.
+  buyerConsentAt DateTime?
+
+  // Repeat buyer: this lead is the same person enquiring about a different
+  // property, linked back to their earlier lead so admin sees the history.
+  // Plain scalar, deliberately NOT a Prisma @relation. Prisma requires
+  // self-relations to use onDelete: NoAction (SetNull is rejected), which made
+  // any lead referenced as a repeat-buyer parent permanently undeletable — and
+  // submitLead's race-guard rollback deletes the lead it just created. The link
+  // is informational, so a dangling id after a delete is fine and callers
+  // resolve it with an explicit lookup. Same pattern as addedByAdminId and
+  // droppedByAdminId above/below.
+  relatedLeadId String? @db.ObjectId
   assignedPartnerId String?    @db.ObjectId
   assignedPartner   User?      @relation("PartnerLeads", fields: [assignedPartnerId], references: [id])
   assignedAt        DateTime?
   adminNotes        String?
 
+  // ─── Sales qualification (BDE layer, before a lead is handed to a partner) ──
+  // Separate from `status` on purpose: status is the partner's site-visit flow (OTP, escrow, closing) and is untouched by this.
+  // A BDE works a lead until it is QUALIFIED (ready for a manager to assign to a partner) or NOT_QUALIFIED. null = not worked yet.
+  // ownerStaffId is a plain scalar (like addedByAdminId): the staff member working the lead, set by a manager.
+  salesStage         LeadSalesStage?
+  temperature        LeadTemperature?
+  ownerStaffId       String?   @db.ObjectId
+  ownerAssignedAt    DateTime?
+  nextFollowUpAt     DateTime?
+  // A site visit the BDE booked on the call (role split, 12 Dec 2026); first booking time kept for the sales manager's team view.
+  salesVisitAt       DateTime?
+  salesVisitBookedAt DateTime?
+  lastContactedAt    DateTime?
+  qualifiedAt        DateTime?
+  notQualifiedReason String?
+  // How many times a BDE has tried to reach the buyer (calls, WhatsApps, meetings logged). Null counts as zero.
+  contactAttempts    Int?
+  // Timers (jobs/leadHygiene.js): when the assigned partner was last reminded to act, and when a partner who registered this buyer was
+  // warned that their hold is running out. Each is sent once.
+  responseReminderAt DateTime?
+  // The buyer asked not to be contacted (set for every lead on that mobile number). Partners cannot book visits or reveal the number.
+  doNotContactAt     DateTime?
+  // A partner who brought the buyer says they should have been credited when the lead went to the pool; an admin decides.
+  creditContestedAt  DateTime?
+  creditContestNote  String?
+  windowWarnedAt     DateTime?
+  // A partner-registered buyer who showed no sign of life within the proof window: the registration no longer counts and the buyer is free.
+  registrationLapsedAt DateTime?
+  proofWarnedAt        DateTime?
+  // One request, once, to hold a registered buyer up to 10 more days. Admin decides.
+  holdExtensionRequestedAt DateTime?
+  holdExtensionNote        String?
+  holdExtensionDecidedAt   DateTime?
+  holdExtensionApproved    Boolean?
+  holdExtensionDays        Int?
+  holdExtensionEscalatedAt DateTime?
+  // Where an ad or form lead came from (lead integrations). `campaign` above is reused as the campaign label.
+  sourceDetail     String?  // the form, ad or channel name
+  utmSource        String?
+  utmMedium        String?
+  utmCampaign      String?
+  utmContent       String?
+  utmTerm          String?
+  adClickId        String?  // gclid / fbclid
+  intakeIntegrationId String? @db.ObjectId
+  // Everything the buyer filled in on the form or said on WhatsApp, as question: answer (never secrets), shown on the lead.
+  intakeAnswers    Json?
+  // The builder project this lead is about (set from a source mapping or the form), for splitting leads per project.
+  projectId        String?  @db.ObjectId
+  // Company-given leads: the day-20 nudge to admin, and the notice when the 30 days are up (admin decides; nothing moves by itself).
+  assignmentNudgedAt       DateTime?
+  assignmentDueNotifiedAt  DateTime?
+  // A registration that waited for admin more than 48 hours was escalated once.
+  lateNotifiedAt           DateTime?
+  lateEscalatedAt          DateTime?
+  holdExtensionEscalatedFiveAt DateTime?
+  // A booked visit nobody attended: flagged to admin 7 days after the slot; it stops counting only once an admin confirms the no-show.
+  noShowFlaggedAt          DateTime?
+  visitNoShowConfirmedAt   DateTime?
+
   // OTP anti-leakage (PRD §5 — Rules 1, 2, 3)
   siteVisitScheduledAt DateTime?
   siteVisitOTP         String? // cleared after verification
   otpGeneratedAt       DateTime?
-  otpExpiresAt         DateTime? // = otpGeneratedAt + OTP_EXPIRY_MINUTES
+  // When the visit was first booked (from ASSIGNED). Kept when the visit is moved or the code resent, so moving a visit never
+  // restarts the 30-day hold; otpGeneratedAt is reset on every send and only times the code. Security audit run-2 (28 Nov 2026).
+  visitBookedAt        DateTime?
+  otpExpiresAt        DateTime? // = otpGeneratedAt + OTP_EXPIRY_MINUTES
   otpAttempts          Int       @default(0)
   otpLockedUntil       DateTime? // set after OTP_MAX_ATTEMPTS failures
   isOtpVerified        Boolean   @default(false)
@@ -46,9 +151,37 @@ model Lead {
   closureDocumentUrls String[]
   partnerNotes        String?
 
+  // B5.1/B5.3/B5.4 + admin 2.4 — the mark-as-closed gate. The allocation
+  // letter is mandatory before closeLead will accept a deal (alongside the
+  // existing Rule 6 HELD-escrow check).
+  closingPrice               Float?
+  allocationLetterUrl        String?
+  allocationLetterUploadedAt DateTime?
+  // The partner uploading a file is not verification. Only an admin marking the
+  // letter verified ends the buyer's right to cancel and get the token back
+  // (money model Rev 3, 2.2); see escrow.service refund().
+  allocationLetterVerifiedAt DateTime?
+  allocationLetterVerifiedBy String?   @db.ObjectId
+  tokenReceiptUrl            String?
+  // T16 — when the partner marked the deal closed. updatedAt moves on every later edit, so it cannot stand in for this.
+  closedAt                   DateTime?
+
+  // 6.7 — who revealed the buyer's real phone, when, from where. The OTP
+  // verification is the reveal event; this is the audit trail for it.
+  contactRevealedAt          DateTime?
+  contactRevealedByPartnerId String?   @db.ObjectId
+  contactRevealedIp          String?
+
+  // Partner's post-visit outcome report — see enum VisitOutcome. Distinct
+  // from buyerFeedbackStatus above (the buyer's own answer to the bot).
+  visitOutcome   VisitOutcome?
+  visitOutcomeAt DateTime?
+
   // Buyer → partner rating (post site-visit / closure)
   buyerRating        Int?
   buyerRatingComment String?
+  // B88 — the buyer may change their rating for a few days after giving it.
+  buyerRatingEditedAt DateTime?
   buyerRatedAt       DateTime?
 
   // 7-day re-ping for STILL_DECIDING (Appendix C.4)
@@ -57,12 +190,38 @@ model Lead {
   // Two-tier drop system (Appendix C.2)
   dropRequestedByPartner Boolean   @default(false)
   dropRequestNote        String?
+  dropRequestReasonCode  LeadDropReason?
   dropRequestedAt        DateTime?
   droppedReason          String?
+  // A fixed list next to the free-text reason, so lead quality can be measured (lib/leadHygiene.js DROP_REASON_CODES).
+  droppedReasonCode      LeadDropReason?
   droppedAt              DateTime?
   droppedByAdminId       String?   @db.ObjectId
 
-  // Commission summary (Phase 2 — §3.3)
+  // Commission (docs 3.12-3.17). The authoritative terms are
+  // commissionLines below; these two are DERIVED from the locked lines and
+  // kept because netAmount and the finance views already read them.
+  //
+  // feePct is lead-level because the fee itself is negotiated per deal — the
+  // rate card only supplies a default.
+  feePct                Float?
+  dealPriceAtLock       Float?
+  commissionLockedAt    DateTime?
+  commissionVersion     Int       @default(1)
+  // Which template this was pre-filled from, for 3.13's change history.
+  rateCardId            String?   @db.ObjectId
+  rateCardVersion       Int?
+  commissionLines       LeadCommissionLine[]
+
+  // Money model Rev 3 — what the partner and the seller were quoted, frozen
+  // when the terms are set (and so at assignment). Display and audit only:
+  // the payout still reads the locked commission lines.
+  partnerRatePct        Float?   // % of the deal price paid to the partner
+  platformFeePct        Float?   // % of the deal price Realtydoor keeps
+  commissionRateSource  String?  // DEAL | PARTNER_OVERRIDE | PROJECT | PROPERTY | CITY | PLATFORM_DEFAULT
+  commissionRateCustom  Boolean? // true when it differs from the platform default
+  commissionRateReason  String?
+
   platformCommissionPct Float?
   commissionAmountPaise Int?
   commissionStatus      CommissionStatus @default(PENDING)
@@ -70,10 +229,25 @@ model Lead {
   invoicedAt            DateTime?
   collectedAt           DateTime?
 
+  // ─── Qualification pool (bulk lists: the old CRM, events, bought lists) ───────────────────────────────────────────────────────
+  // A bulk-imported lead waits OUT of every live queue until a person releases it: in the pool = poolBatch set AND poolReleasedAt empty
+  // (lib/poolLeads.js is the one place that says so). createdAt stays the import time on purpose (back-dating it would move partners'
+  // buyer ownership and every SLA); the date the old system had is originalLeadAt.
+  poolBatch       String?   // batch name, e.g. "buildesk-2026-11"
+  poolGroup       String?   // "A" promote after review, "B" call first, "C" archive
+  poolGroupReason String?
+  poolReleasedAt  DateTime?
+  originalLeadAt  DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   escrowTransactions EscrowTransaction[]
+  // 7.8 — post-purchase ServiceTickets traced back to this deal.
+  serviceTickets     ServiceTicket[]
+  // backend-work-still-open.md #5 — reminder history for the owner
+  // success-fee (R26) when it's INVOICED but not yet COLLECTED.
+  feeReminders       FeeReminder[]
 
   @@index([assignedPartnerId])
   @@index([buyerId])
@@ -84,7 +258,14 @@ model Lead {
   @@index([otpOverrideRequestedByPartner])
   @@index([assignedPartnerId, status])
   @@index([status, createdAt])
+  // 23 Nov 2026, built for scale: the Lead Monitor's "stalled" filter (open leads not updated for days), and the buyer-phone lookups
+  // that intake, duplicate checks and repeat-buyer links run on every new lead.
+  @@index([status, updatedAt])
+  @@index([buyerPhone, createdAt])
   @@index([propertyId, status])
   @@index([buyerId, createdAt])
   @@index([commissionStatus])
+  @@index([ownerStaffId, salesStage])
+  @@index([nextFollowUpAt])
+  @@index([poolBatch, poolReleasedAt, poolGroup])
 }

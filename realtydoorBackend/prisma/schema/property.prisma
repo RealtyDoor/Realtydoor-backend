@@ -18,7 +18,33 @@ model Property {
   adminEditNote     String?
   isFeatured        Boolean        @default(false)
   isFeaturedProject Boolean        @default(false)
+
+  // 4.14 — the middle rung of the three visibility levels an admin picks on
+  // approval: public (reachable at its own URL, i.e. publishStatus APPROVED),
+  // searchable (this field), and homepage-featured (isFeatured).
+  //
+  // Nullable, and null means SEARCHABLE. A Boolean @default(true) would be
+  // *missing* rather than true on every listing that already exists, and a
+  // required field has no `isSet` filter to find them with — so the 18 live
+  // listings would have silently dropped out of search. Verified against the
+  // database: { isSet: false } matches those rows, while both `null` and
+  // `{ not: false }` match zero of them.
+  isSearchable      Boolean?
+
+  // 4.15 — the checklist an admin sends back with CHANGES_REQUESTED. Replaced
+  // wholesale on each request and cleared when the partner resubmits; the
+  // durable history lives in PropertyEditLog and AuditLog as it does for every
+  // other admin action.
+  requestedChanges          String[]
+  requestedChangesNote      String?
+  changesRequestedAt        DateTime?
+  changesRequestedByAdminId String?   @db.ObjectId
   isB2BOnly         Boolean        @default(false)
+
+  // Inventory (audit Nov 2026): optional on purpose, so every existing listing (field missing) reads as available. SOLD and RENTED
+  // listings leave search and the homepage but keep their page, with a ribbon, so shared links still work; they take no new enquiries.
+  availability          PropertyAvailability?
+  availabilityChangedAt DateTime?
 
   // Physical details
   bhk            Int?
@@ -45,10 +71,18 @@ model Property {
   // their own project's rating would be misleading; rating is computed live
   // from real PropertyReview rows instead (see properties.service.js).
   developer     String?
+  // Money model Rev 3 — links a listing to its Project record so a per-project
+  // negotiated partner rate (RateCard.projectId) can be found from a lead.
+  // Optional and unrelated by foreign key: existing listings stay unlinked.
+  projectId     String? @db.ObjectId
   landAreaValue Float?
   landAreaUnit  String? // "acres", "sqft", etc. — free text, matches furnishing/facing convention
   openSpacePct  Int?
   totalUnits    Int?
+  // New-project listings: the unit types on offer (e.g. "2 BHK", "3 BHK", "Plots 30x40") and the top of the price range
+  // (`price` is the starting price).
+  unitConfigurations String[] @default([])
+  priceMax      Float?
 
   // Location
   address         String
@@ -56,15 +90,65 @@ model Property {
   city            String
   state           String
   pincode         String
+  // latitude/longitude are the CANONICAL coordinates — what gets displayed and
+  // searched on. The two pairs below are the evidence they were decided from,
+  // kept separately so 4.6's location check can show where they disagree
+  // instead of silently overwriting one with the other.
   latitude        Float?
   longitude       Float?
   nearbyLandmarks String[]
+
+  // 4.6 — a pasted map URL plus whatever coordinates could be read out of it.
+  // Extraction is pure string parsing (see lib/mapLink.js), so it needs no
+  // third-party geocoding service. A shortened maps.app.goo.gl link cannot be
+  // parsed without following the redirect, so those store the link with null
+  // coordinates rather than a guess.
+  mapLink          String?
+  mapLinkLatitude  Float?
+  mapLinkLongitude Float?
+
+  // 4.6 — where the partner actually dropped their pin, which is a different
+  // claim from the map link and is the thing worth cross-checking.
+  partnerPinLatitude  Float?
+  partnerPinLongitude Float?
+
+  // 4.7 — who last decided the canonical coordinates, and on what basis.
+  // The reason text itself lives in PropertyEditLog, where every other
+  // field-level override is already recorded.
+  locationSource            LocationSource?
+  locationVerifiedAt        DateTime?
+  locationVerifiedByAdminId String?         @db.ObjectId
 
   // Trust & verification
   isVerified    Boolean   @default(false)
   verifiedAt    DateTime?
   reraNumber    String?
+  // Before / after RERA (owner, 6 Dec 2026). false = "Before RERA": the partner said the property has no RERA number (shown to buyers as
+  // "RERA not applicable" once approved). true = registered with RERA (number required in the app). null = not answered (older listings).
+  reraApplicable Boolean?
   bankApprovals String[]
+
+  // 4.5 — a mortgaged unit cannot transfer without the lender's NOC, so the
+  // owner-listing review needs both the flag and where the NOC has got to.
+  //
+  // isMortgaged is nullable on purpose. A required Boolean @default(false)
+  // would be MISSING (not false) on every property that already exists,
+  // because a Prisma default is only applied at create time — and a required
+  // field offers no `isSet` filter, so those rows could not be queried or
+  // repaired from the client at all. Nullable means `null` reads as "not
+  // recorded", which is the truth for a pre-existing listing, and is
+  // distinguishable from someone having actively answered "no".
+  isMortgaged    Boolean?
+  mortgageLender String?
+  loanNocStatus  LoanNocStatus?
+  loanNocUrl     String?
+
+  // R19 — CO_OWNER_CONSENT is only a real requirement when the property
+  // actually has more than one legal owner. Same nullable-on-purpose
+  // reasoning as isMortgaged above: null means "not recorded", not "no
+  // co-owners", so a pre-existing listing is never silently treated as
+  // single-owner by a default that was never actually confirmed.
+  hasCoOwners Boolean?
 
   // Media
   images          String[]
@@ -74,6 +158,11 @@ model Property {
   virtualTourUrl  String?
   videoUrl        String?
   documents       Json[] // [{ name, url, uploadedAt }] — brochure, sale agreement, RERA cert, etc.
+
+  // Onboarding answers that have no listing field of their own (owner, 10 Dec 2026): { type, items: [{ key, value }] }.
+  // `type` is the onboarding form type the labels come from. facts: buyers see them. adminFacts: admin only (legal answers).
+  facts           Json?
+  adminFacts      Json?
 
   // Amenities
   amenities       String[]
@@ -85,6 +174,10 @@ model Property {
 
   // B2B (Phase 2)
   commissionSplitOffer String?
+  // B5.9 — the "urgent" badge on the B2B feed. A listing-partner/admin flag
+  // rather than something derived: "urgent" is a commercial signal the owner
+  // sets, not a function of listing age or units left.
+  b2bUrgent            Boolean @default(false)
 
   // Ownership
   partnerId String @db.ObjectId
@@ -101,9 +194,17 @@ model Property {
   b2bConnections      B2BConnection[]
   videoTourRequests   VideoTourRequest[]
   reviews             PropertyReview[]
+  rateCards           RateCard[]
   serviceTickets      ServiceTicket[]
+  changeRequests      PropertyChangeRequest[]
+  mandates            ExclusiveMandate[]
+  conflicts           ListingConflict[]
+  checklistDocuments  PropertyDocument[]
+  ownerConfirmations  OwnerConfirmation[]
+  microsite           Microsite?
 
   @@index([publishStatus, isB2BOnly])
+  @@index([projectId])
   @@index([partnerId])
   @@index([city, publishStatus])
   @@index([isFeatured])
