@@ -27,6 +27,9 @@ const recording = `${host}/call-recordings/2026-11/123456789.mp3`;
 const projectDoc = `${host}/properties/documents/abc.pdf`;
 const publicImage = `${host}/properties/a1.jpg`;
 const flush = () => new Promise((r) => setTimeout(r, 20));
+// Signing a private link is async. A fixed 20 ms is enough on a quiet machine but not on a loaded CI runner, so tests that expect
+// an answer wait until it arrives (up to 2 s) instead of guessing.
+const until = async (fn, ms = 2000) => { const end = Date.now() + ms; while (!fn() && Date.now() < end) await new Promise((r) => setTimeout(r, 5)); };
 
 describe('signPrivateUrls never writes twice and never rejects', () => {
   let rejections;
@@ -73,7 +76,8 @@ describe('signPrivateUrls never writes twice and never rejects', () => {
     const res = fakeRes(json);
     signPrivateUrls({}, res, () => {});
     res.json({ doc: plainKyc, img: publicImage });
-    await flush();
+    await until(() => json.mock.calls.length > 0);
+    await flush(); // then give a (wrong) second write a moment to show up, so "sent once" still means once
     expect(json).toHaveBeenCalledTimes(1);
     expect(json.mock.calls[0][0].doc).toContain('X-Amz-Signature=');
     expect(json.mock.calls[0][0].img).toBe(publicImage);
