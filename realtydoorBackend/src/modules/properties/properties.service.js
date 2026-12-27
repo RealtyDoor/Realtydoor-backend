@@ -124,7 +124,7 @@ async function searchProperties(query, skip, limit, page) {
     id: true, title: true, slug: true, price: true, monthlyRent: true,
     propertyType: true, listingType: true, propertyStatus: true,
     bhk: true, balconies: true, carpetArea: true, locality: true, city: true,
-    images: true, coverImageIndex: true, isVerified: true, isFeatured: true, availability: true,
+    images: true, coverImageIndex: true, isVerified: true, isFeatured: true, isExclusive: true, availability: true,
     reraNumber: true, createdAt: true, facing: true, furnishing: true,
     previousPrice: true, priceChange6m: true, unitsLeft: true, viewsThisWeek: true,
     // Used by the property detail page's peer-comparison ("Better/below
@@ -217,7 +217,7 @@ function withValuePresence(where, field, present) {
 // A new column must be added to one of the two lists; tests/unit/audit2026_11_access.test.js fails until it is.
 const PUBLIC_PROPERTY_FIELDS = [
   'id', 'title', 'slug', 'description', 'availability', 'price', 'previousPrice', 'priceChange6m', 'monthlyRent', 'priceNegotiable',
-  'propertyType', 'listingType', 'propertyStatus', 'publishStatus', 'isFeatured', 'isFeaturedProject', 'isSearchable', 'isB2BOnly',
+  'propertyType', 'listingType', 'propertyStatus', 'publishStatus', 'isFeatured', 'isFeaturedProject', 'isExclusive', 'isSearchable', 'isB2BOnly',
   'bhk', 'bathrooms', 'balconies', 'carpetArea', 'builtUpArea', 'plotArea', 'floorNumber', 'totalFloors', 'ageOfProperty',
   'furnishing', 'facing', 'possessionDate', 'unitsLeft', 'viewsThisWeek', 'developer', 'projectId', 'landAreaValue', 'landAreaUnit',
   'openSpacePct', 'totalUnits', 'unitConfigurations', 'priceMax', 'address', 'locality', 'city', 'state', 'pincode', 'latitude',
@@ -488,6 +488,7 @@ function shapePropertyDetail(property, ratingData) {
 
 function deriveBadges(property) {
   const badges = [];
+  if (property.isExclusive) badges.push('EXCLUSIVE');
   if (property.isFeatured) badges.push('FEATURED');
   if (property.isVerified) badges.push('REALTYDOOR_VERIFIED');
   if (property.bankApprovals?.length > 0) badges.push('BANK_APPROVED');
@@ -708,7 +709,7 @@ async function getFeaturedProperties() {
     select: {
       id: true, title: true, slug: true, price: true, monthlyRent: true,
       propertyType: true, listingType: true, bhk: true, balconies: true, locality: true, city: true,
-      images: true, coverImageIndex: true, isVerified: true, facing: true, furnishing: true,
+      images: true, coverImageIndex: true, isVerified: true, isExclusive: true, facing: true, furnishing: true,
       previousPrice: true, priceChange6m: true, unitsLeft: true, viewsThisWeek: true,
       latitude: true, longitude: true,
     },
