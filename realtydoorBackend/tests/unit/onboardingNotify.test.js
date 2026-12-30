@@ -38,6 +38,8 @@ beforeEach(() => {
   email.sendOnboardingReceived.mockResolvedValue({});
   email.sendOnboardingUpdate.mockResolvedValue({});
   wati.sendOnboardingWhatsApp.mockResolvedValue({});
+  prisma.counter.create.mockResolvedValue({}); // the key lock (lib/keyLock)
+  prisma.counter.deleteMany.mockResolvedValue({});
 });
 
 describe('creating a link', () => {

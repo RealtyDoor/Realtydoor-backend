@@ -79,6 +79,19 @@ function sanitizeAnswers(input) {
   return out;
 }
 
+/**
+ * Puts a page's answers onto the ones stored now, so a save never undoes what someone else saved since that page was opened.
+ * `changed` lists the fields that page edited: only those are taken from `data`, and one that is empty or absent there is cleared.
+ * Without `changed` (a page opened before this existed) every field in `data` is taken; a field it does not mention is kept.
+ */
+function mergeAnswers(current, { data, changed } = {}) {
+  const sent = data ?? {};
+  if (typeof sent !== 'object' || Array.isArray(sent)) throw bad();
+  if (changed !== undefined && (!Array.isArray(changed) || changed.length > 300 || !changed.every((k) => typeof k === 'string' && KEY_RE.test(k)))) throw bad();
+  const edits = changed === undefined ? sent : Object.fromEntries(changed.map((k) => [k, Object.hasOwn(sent, k) ? sent[k] : undefined]));
+  return sanitizeAnswers({ ...current, ...edits }); // drops the empty ones, which is what clears a field
+}
+
 function cleanDocKey(key) {
   if (typeof key !== 'string' || !DOC_KEY_RE.test(key)) throw new ApiError(400, 'Unknown document type.');
   return key;
@@ -106,5 +119,5 @@ const publicDocument = (d) => ({ id: d.id, key: d.key, name: d.name, size: d.siz
 module.exports = {
   ONBOARDING_TYPES, CONTACT_ROLES, STATUSES, SENDER_EDITABLE,
   DEFAULT_EXPIRY_DAYS, MAX_EXPIRY_DAYS, MAX_DOCUMENTS, MAX_PER_DOC_KEY,
-  newToken, hashToken, looksLikeToken, sanitizeAnswers, cleanDocKey, linkState, expiryFromDays, publicDocument,
+  newToken, hashToken, looksLikeToken, sanitizeAnswers, mergeAnswers, cleanDocKey, linkState, expiryFromDays, publicDocument,
 };

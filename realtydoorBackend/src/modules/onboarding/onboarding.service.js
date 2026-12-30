@@ -47,20 +47,34 @@ async function senderGet(token) {
   return senderView(row, editable);
 }
 
-async function senderSave(token, body) {
+// Dec 2026. The answers are one JSON value that the sender and an admin can both have open. Saves take turns, and each merges its own
+// edits onto the answers as they are inside its turn (f.mergeAnswers), so neither side undoes the other.
+const answersBusy = () => new ApiError(409, 'Someone else is saving this form right now. Please try again.', { code: 'ANSWERS_BUSY' });
+const inAnswersTurn = (id, fn) => withKeyLockWait(`onboarding-answers:${id}`, fn, { onBusy: answersBusy });
+
+/** Runs fn with the sender's row, read inside its turn, so a link that was locked or closed while waiting is still refused. */
+async function withSenderRow(token, fn) {
   const { row } = await loadByToken(token, { needEditable: true });
-  const data = f.sanitizeAnswers(body?.data);
-  const updated = await prisma.onboardingRequest.update({ where: { id: row.id }, data: { data, lastSavedAt: new Date() } });
-  return { savedAt: updated.lastSavedAt };
+  return inAnswersTurn(row.id, async () => fn((await loadByToken(token, { needEditable: true })).row));
+}
+
+async function senderSave(token, body) {
+  return withSenderRow(token, async (row) => {
+    const data = f.mergeAnswers(row.data, body);
+    const updated = await prisma.onboardingRequest.update({ where: { id: row.id }, data: { data, lastSavedAt: new Date() } });
+    return { savedAt: updated.lastSavedAt, data }; // the merged answers, so the page can show what the team changed
+  });
 }
 
 async function senderSubmit(token, body) {
-  const { row } = await loadByToken(token, { needEditable: true });
-  // Submit carries the latest answers too, so the last keystrokes are never lost.
-  const data = body?.data !== undefined ? f.sanitizeAnswers(body.data) : (row.data || {});
-  if (!Object.keys(data).length && !asList(row.documents).length) throw new ApiError(400, 'Please fill in some details or add a document before sending.', { code: 'EMPTY_FORM' });
   const now = new Date();
-  await prisma.onboardingRequest.update({ where: { id: row.id }, data: { data, status: 'RECEIVED', submittedAt: now, lastSavedAt: now } });
+  const row = await withSenderRow(token, async (fresh) => {
+    // Submit carries the latest answers too, so the last keystrokes are never lost.
+    const data = f.mergeAnswers(fresh.data, body);
+    if (!Object.keys(data).length && !asList(fresh.documents).length) throw new ApiError(400, 'Please fill in some details or add a document before sending.', { code: 'EMPTY_FORM' });
+    await prisma.onboardingRequest.update({ where: { id: fresh.id }, data: { data, status: 'RECEIVED', submittedAt: now, lastSavedAt: now } });
+    return fresh;
+  });
   await notifyAdmins({
     title: 'Build-out form received',
     message: `${row.contactName} sent their ${row.title || 'property'} details.`,
@@ -222,6 +236,16 @@ async function adminCreate(adminId, body, ip) {
 }
 
 async function adminUpdate(adminId, id, body, ip) {
+  const write = () => writeAdminUpdate(id, body);
+  const { row, data, updated } = await (body.data !== undefined || body.changed !== undefined ? inAnswersTurn(id, write) : write());
+  await audit(adminId, 'ONBOARDING_UPDATED', id, { fields: Object.keys(data).filter((k) => k !== 'lastSavedAt'), status: updated.status }, ip);
+  // A real status change (not the same status saved again) emails the sender what the team did.
+  const emailed = data.status && data.status !== row.status ? tellSenderStatus(data.status, updated) : false;
+  return { ...adminView(updated), ...(data.status && data.status !== row.status ? { statusEmailSent: emailed } : {}) };
+}
+
+/** Checks and writes an admin's edit. The row is read here, inside the caller's turn when answers are being saved. */
+async function writeAdminUpdate(id, body) {
   const row = await prisma.onboardingRequest.findUnique({ where: { id } });
   if (!row) throw new ApiError(404, 'Onboarding request not found');
   // Once it has become a listing the request is a closed record: the listing is the live thing from then on.
@@ -229,7 +253,7 @@ async function adminUpdate(adminId, id, body, ip) {
   const data = {};
   for (const k of ['title', 'contactName', 'contactPhone', 'contactEmail', 'contactRole']) if (body[k] !== undefined) data[k] = body[k] || null;
   if (data.contactName === null) delete data.contactName;
-  if (body.data !== undefined) data.data = f.sanitizeAnswers(body.data);
+  if (body.data !== undefined || body.changed !== undefined) data.data = f.mergeAnswers(row.data, body);
   if (body.status !== undefined) {
     if (body.status === 'SENT') throw new ApiError(400, 'Use "Re-open link" to ask for more details.');
     if (body.status === 'CONVERTED') throw new ApiError(400, 'Use "Create listing" to convert it.');
@@ -242,10 +266,7 @@ async function adminUpdate(adminId, id, body, ip) {
   if (body.propertyType !== undefined) data.propertyType = body.propertyType;
   data.lastSavedAt = new Date();
   const updated = await prisma.onboardingRequest.update({ where: { id }, data });
-  await audit(adminId, 'ONBOARDING_UPDATED', id, { fields: Object.keys(data).filter((k) => k !== 'lastSavedAt'), status: updated.status }, ip);
-  // A real status change (not the same status saved again) emails the sender what the team did.
-  const emailed = data.status && data.status !== row.status ? tellSenderStatus(data.status, updated) : false;
-  return { ...adminView(updated), ...(data.status && data.status !== row.status ? { statusEmailSent: emailed } : {}) };
+  return { row, data, updated };
 }
 
 async function adminAddNote(adminId, id, text, ip) {

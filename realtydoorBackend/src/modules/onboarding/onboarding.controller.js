@@ -30,6 +30,7 @@ const updateSchema = z.object({
   contactRole: optional(z.enum(f.CONTACT_ROLES)),
   status: z.enum(f.STATUSES).optional(),
   data: z.record(z.string(), z.unknown()).optional(),
+  changed: z.array(z.string()).max(300).optional(), // the answers this page edited; see mergeAnswers
   convertedToType: optional(z.string().trim().max(40)),
   convertedToId: optional(z.string().trim().max(60)),
 });
