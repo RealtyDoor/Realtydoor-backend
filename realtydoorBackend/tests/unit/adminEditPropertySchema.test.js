@@ -15,7 +15,7 @@ const full = {
   images: ['https://s3.example/a.png', 'https://s3.example/b.png'], videos: [], coverImageIndex: 1,
   floorPlanUrl: null, virtualTourUrl: 'https://tour.example/x', videoUrl: null,
   amenities: ['Park', 'Gym'], societyFeatures: ['24x7 security'], metaTitle: 'Plots in Hoskote', metaDescription: 'Verified plots near Hoskote.',
-  isFeatured: true, isFeaturedProject: false, isSearchable: true, isVerified: true, isB2BOnly: false, b2bUrgent: false, commissionSplitOffer: null,
+  isFeatured: true, isFeaturedProject: false, isExclusive: true, isPhysicallyVerified: true, isSearchable: true, isVerified: true, isB2BOnly: false, b2bUrgent: false, commissionSplitOffer: null,
 };
 
 describe('admin edit property schema', () => {

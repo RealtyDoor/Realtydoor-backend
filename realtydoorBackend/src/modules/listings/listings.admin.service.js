@@ -11,7 +11,7 @@ const { canonicalizeCity } = require('../../lib/cityAlias');
 // FORBIDDEN list in properties.service.js. Re-applied here at approval time
 // rather than trusted from submission time, so a request stored before this
 // list grew cannot slip a now-forbidden field through on approval.
-const FORBIDDEN_FIELDS = ['publishStatus', 'isVerified', 'partnerId', 'slug', 'id'];
+const FORBIDDEN_FIELDS = ['publishStatus', 'isVerified', 'isPhysicallyVerified', 'partnerId', 'slug', 'id'];
 
 // Docs 4.13 asks to filter override history by "impact". Impact is not a
 // stored concept anywhere in this schema, so rather than invent a column it is

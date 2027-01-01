@@ -226,6 +226,8 @@ const editPropertySchema = z.object({
   // admin flags
   isFeatured:        z.boolean(),
   isFeaturedProject: z.boolean(),
+  isExclusive:       z.boolean().nullable(),
+  isPhysicallyVerified: z.boolean().nullable(),
   isSearchable:      z.boolean().nullable(),
   isVerified:        z.boolean(),
   isB2BOnly:         z.boolean(),
