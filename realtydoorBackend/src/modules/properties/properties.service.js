@@ -124,7 +124,7 @@ async function searchProperties(query, skip, limit, page) {
     id: true, title: true, slug: true, price: true, monthlyRent: true,
     propertyType: true, listingType: true, propertyStatus: true,
     bhk: true, balconies: true, carpetArea: true, locality: true, city: true,
-    images: true, coverImageIndex: true, isVerified: true, isFeatured: true, isExclusive: true, availability: true,
+    images: true, coverImageIndex: true, isVerified: true, isFeatured: true, isExclusive: true, isPhysicallyVerified: true, availability: true,
     reraNumber: true, createdAt: true, facing: true, furnishing: true,
     previousPrice: true, priceChange6m: true, unitsLeft: true, viewsThisWeek: true,
     // Used by the property detail page's peer-comparison ("Better/below
@@ -709,7 +709,7 @@ async function getFeaturedProperties() {
     select: {
       id: true, title: true, slug: true, price: true, monthlyRent: true,
       propertyType: true, listingType: true, bhk: true, balconies: true, locality: true, city: true,
-      images: true, coverImageIndex: true, isVerified: true, isExclusive: true, facing: true, furnishing: true,
+      images: true, coverImageIndex: true, isVerified: true, isExclusive: true, isPhysicallyVerified: true, facing: true, furnishing: true,
       previousPrice: true, priceChange6m: true, unitsLeft: true, viewsThisWeek: true,
       latitude: true, longitude: true,
     },
