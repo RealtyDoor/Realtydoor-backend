@@ -217,7 +217,7 @@ function withValuePresence(where, field, present) {
 // A new column must be added to one of the two lists; tests/unit/audit2026_11_access.test.js fails until it is.
 const PUBLIC_PROPERTY_FIELDS = [
   'id', 'title', 'slug', 'description', 'availability', 'price', 'previousPrice', 'priceChange6m', 'monthlyRent', 'priceNegotiable',
-  'propertyType', 'listingType', 'propertyStatus', 'publishStatus', 'isFeatured', 'isFeaturedProject', 'isExclusive', 'isSearchable', 'isB2BOnly',
+  'propertyType', 'listingType', 'propertyStatus', 'publishStatus', 'isFeatured', 'isFeaturedProject', 'isExclusive', 'isPhysicallyVerified', 'isSearchable', 'isB2BOnly',
   'bhk', 'bathrooms', 'balconies', 'carpetArea', 'builtUpArea', 'plotArea', 'floorNumber', 'totalFloors', 'ageOfProperty',
   'furnishing', 'facing', 'possessionDate', 'unitsLeft', 'viewsThisWeek', 'developer', 'projectId', 'landAreaValue', 'landAreaUnit',
   'openSpacePct', 'totalUnits', 'unitConfigurations', 'priceMax', 'address', 'locality', 'city', 'state', 'pincode', 'latitude',
@@ -625,7 +625,7 @@ async function updateProperty(id, partnerId, data) {
   // Audit Nov 2026 (P15). An archived listing was taken down by an admin; it is not the partner's to change.
   if (property.publishStatus === 'ARCHIVED') throw new ApiError(400, 'This listing is archived. Contact support to bring it back.', { code: 'LISTING_ARCHIVED' });
 
-  const FORBIDDEN = ['publishStatus', 'isVerified', 'partnerId'];
+  const FORBIDDEN = ['publishStatus', 'isVerified', 'isPhysicallyVerified', 'partnerId'];
   FORBIDDEN.forEach((f) => delete data[f]);
   if (data.city) data.city = canonicalizeCity(data.city);
 
